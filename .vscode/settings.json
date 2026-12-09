@@ -1,0 +1,9 @@
+{
+    "nsight.cuda.languageSupport.provider": "cpptools",
+    "files.insertFinalNewline": true,
+    "notebook.insertFinalNewline": true,
+    "editor.formatOnSave": true,
+    "editor.defaultFormatter": "ms-vscode.cpptools",
+    "C_Cpp.default.compilerPath": "/usr/local/cuda-13/bin/nvcc",
+    "python.terminal.activateEnvironment": false
+}
