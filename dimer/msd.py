@@ -117,8 +117,9 @@ if __name__ == "__main__":
     lags, msd = msd_data(filename, dt=args.dt)
 
     plt.style.use(["science", "no-latex"])
-    plt.plot(np.log(lags), np.log(msd))
-    plt.xlabel("Log Time"); plt.ylabel("Log MSD")
+    # skip lag 0 (MSD = 0 there, which can't go on a log axis)
+    plt.loglog(lags[1:], msd[1:])
+    plt.xlabel("Time"); plt.ylabel("MSD")
     plt.minorticks_on()
     plt.grid(True)
     plt.title(f"MSD for Run ID {filename}")

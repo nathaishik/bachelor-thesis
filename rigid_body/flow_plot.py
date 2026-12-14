@@ -82,5 +82,6 @@ ax.get_yaxis().set_visible(False)
 
 
 #plt.title(r'$h=0.1$',fontsize=20)
-#plt.savefig('flow_stream.pdf')
-plt.show()
+plt.savefig('flow_stream.pdf')
+# plt.show()
+

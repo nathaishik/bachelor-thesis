@@ -12,6 +12,7 @@ dependencies = [
     "numpy==2.5.5",
     "ovito==3.17.2",
     "scienceplots==2.2.2",
+    "scipy>=1.18.1",
     "telert==0.3.1",
 ]
 
@@ -21,3 +22,8 @@ rigid-body-squirmer = "rigid_body_squirmer:main"
 [build-system]
 requires = ["uv_build>=0.12.0,<0.13.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
