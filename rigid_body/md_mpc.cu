@@ -1111,12 +1111,15 @@ void short_id(char *dest)
 
 int main (int argc, char*argv[]) {
 
-if (argc == 6) {
+const char *cli_run_id = NULL;   // run id given on the command line (optional 6th arg)
+
+if (argc == 6 || argc == 7) {
 	peclet    = atof(argv[1]);
 	beta      = atof(argv[2]);
 	niter     = atoi(argv[3]);
 	nskip     = atoi(argv[4]);
 	init_seed = atoi(argv[5]);
+	if (argc == 7) cli_run_id = argv[6];
 } else if (argc == 1 || argc == 2) {
 	const char *path = (argc == 2) ? argv[1] : "INPUT.txt";
 	FILE *inputFile = fopen(path, "r");
@@ -1134,7 +1137,7 @@ if (argc == 6) {
 	}
 	fclose(inputFile);
 } else {
-	printf("\nRUN THIS WAY:\n\n\\./executable peclet beta niter nskip init_seed \n\nOR\n./executable <inputfilepath (default=INPUT.txt)>\nFORMAT:\npeclet\nbeta\nniter\nnskip\ninit_seed\n\n");
+	printf("\nRUN THIS WAY:\n\n\\./executable peclet beta niter nskip init_seed [run_id]\n\nOR\n./executable <inputfilepath (default=INPUT.txt)>\nFORMAT:\npeclet\nbeta\nniter\nnskip\ninit_seed\n\n");
 	exit(-1);
 }
 S.beta = beta;
@@ -1147,8 +1150,15 @@ unsigned int Cpcount = n_cell;
 
 // unique id for this run, used to tag all output files
 srand(time(NULL) ^ getpid());
-char run_id[] = "XXXXXX";
-short_id(run_id);
+char run_id[64] = "XXXXXX";
+char runlog_str[128] = "run.log";
+if (cli_run_id != NULL) {
+	snprintf(run_id, sizeof run_id, "%s", cli_run_id);
+	mkdir("runlogs", 0755);
+	snprintf(runlog_str, sizeof runlog_str, "runlogs/run_%s.log", run_id);
+} else {
+	short_id(run_id);
+}
 
 time_t t = time(NULL);
 struct tm *local = localtime(&t);
@@ -1323,12 +1333,12 @@ float2 ovec;
 fname1 = fopen(name1_str, "w");
 fname2 = fopen(name2_str, "w");
 fname3 = fopen(name3_str, "w");
-fname4 = fopen("run.log", "a");
+fname4 = fopen(runlog_str, "a");
 
 if (fname1 == NULL) {printf("fname1 (%s) could not be opened!\n", name1_str); exit(-2);}
 if (fname2 == NULL) {printf("fname2 (%s) could not be opened!\n", name2_str); exit(-2);}
 if (fname3 == NULL) {printf("fname3 (%s) could not be opened!\n", name3_str); exit(-2);}
-if (fname4 == NULL) {printf("fname4 (run.log) could not be opened!\n"); exit(-2);}
+if (fname4 == NULL) {printf("fname4 (%s) could not be opened!\n", runlog_str); exit(-2);}
 
 // one table per run: a header line, then one "name  value" row per parameter
 {

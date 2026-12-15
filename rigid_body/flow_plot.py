@@ -2,86 +2,85 @@ import math
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.pyplot import cm
+import argparse
 
-pi = np.pi
-data = np.loadtxt('flow_data.dat',dtype=float)
-npart = len(data)
+def flow_data(filename, ax):
+    data = np.loadtxt(filename, dtype=float)
+    npart = len(data)
 
-X = [None]*npart
-Y = [None]*npart
-U = [None]*npart
-V = [None]*npart
-l = [None]*npart
+    X = data[:, 0]
+    Y = data[:, 1]
+    U = data[:, 2]
+    V = data[:, 3]
+    l = data[:, 4]
 
+    norm = np.max(np.abs(l))
 
-i=0
-while i<npart:
+    print(norm)
 
-    X[i] = data[i][0]
-    Y[i] = data[i][1]
-    U[i] = data[i][2]
-    V[i] = data[i][3]
-    l[i] = data[i][4]
-    i = i+1
+    ncell=1
+    res=int(math.sqrt(npart))
 
-norm = np.max(np.abs(l))
+    ui = np.reshape(U,(res,res)).T
+    vi = np.reshape(V,(res,res)).T
 
-print(norm)
+    right=2
 
-ncell=1
-res=int(math.sqrt(npart))
+    #yi,xi = ncell*(np.mgrid[1:res:80j, 1:res:80j]-0.5)
+    #yi,xi = ncell*(np.mgrid[1:res:64j, 1:res:64j]-0.5)
+    yi,xi = ncell*(np.mgrid[1:res:64j, 1:res:64j]-0.5)
+    #yi,xi = np.mgrid[0:3:3j, 0:3:3j] #divides 0 to 3 in 3j points
 
-ui = np.reshape(U,(res,res)).T
-vi = np.reshape(V,(res,res)).T
-zi = np.reshape(l,(res,res)).T
+    #plt.contourf(xi, yi, zi, 100)
+    #plt.contourf(xi, yi, zi/norm, 100, cmap=plt.cm.autumn_r)
+    #plt.contourf(xi, yi, zi/norm, 100, cmap=plt.cm.autumn_r, vmin=0, vmax=1)
+    #cbar=plt.colorbar(fraction=0.046, pad=0.04)
 
-right=2
+    #cbar.set_label(r'$v$',fontsize=20)
+    #cbar.ax.get_yaxis().set_ticks([])
 
-fig, ax = plt.subplots(1,1)
+    #cbar.ax.text(1.2, 0, r'$v_{min}$', ha='left', va='center')
+    #cbar.ax.text(1.2, 1, r'$v_{max}$', ha='left', va='center')
 
-#yi,xi = ncell*(np.mgrid[1:res:80j, 1:res:80j]-0.5)
-#yi,xi = ncell*(np.mgrid[1:res:64j, 1:res:64j]-0.5)
-yi,xi = ncell*(np.mgrid[1:res:64j, 1:res:64j]-0.5)
-#yi,xi = np.mgrid[0:3:3j, 0:3:3j] #divides 0 to 3 in 3j points
+    #plt.quiver(X, Y, U, V,color='black',scale = 10,width = 0.01)
+    #plt.quiver(X, Y, U, V,color='black')
 
-#plt.contourf(xi, yi, zi, 100)
-#plt.contourf(xi, yi, zi/norm, 100, cmap=plt.cm.autumn_r)
-#plt.contourf(xi, yi, zi/norm, 100, cmap=plt.cm.autumn_r, vmin=0, vmax=1)
-#cbar=plt.colorbar(fraction=0.046, pad=0.04)
+    ax.streamplot(xi, yi, ui, vi, density=5.5, arrowstyle='->',linewidth=1.2)
+    #plt.streamplot(xi, yi, ui, vi, density=4.6, linewidth=1.25, arrowsize=0.8)
 
-#cbar.set_label(r'$v$',fontsize=20)
-#cbar.ax.get_yaxis().set_ticks([])
+    x=32
+    y=32
 
-#cbar.ax.text(1.2, 0, r'$v_{min}$', ha='left', va='center')
-#cbar.ax.text(1.2, 1, r'$v_{max}$', ha='left', va='center')
+    #plt.scatter(x, y, s=3000, marker='o', color='r',zorder=1)
+    circle1=ax.Circle((x,y), 3.0, fc="r")
+    #circle1=plt.Circle((x,y), 2.75, fc="none")
 
-#plt.quiver(X, Y, U, V,color='black',scale = 10,width = 0.01)
-#plt.quiver(X, Y, U, V,color='black')
+    ax.add_artist(circle1)
+    #plt.arrow(x,y,6,0,head_width=1.0, head_length=1.0, fc='k', ec='k')
 
-plt.streamplot(xi, yi, ui, vi, density=5.5, arrowstyle='->',linewidth=1.2)
-#plt.streamplot(xi, yi, ui, vi, density=4.6, linewidth=1.25, arrowsize=0.8)
+    ax.set_xlim([(res/2)-16,(res/2.0)+16])
+    ax.set_ylim([(res/2)-16,(res/2.0)+16])
+    #ax.set_xlim([0,res])
+    #ax.set_ylim([0,res])
+    ax.set_aspect('equal')
 
-x=32
-y=32
+    ax.get_xaxis().set_visible(False)
+    ax.get_yaxis().set_visible(False)
+    
 
-#plt.scatter(x, y, s=3000, marker='o', color='r',zorder=1)
-circle1=plt.Circle((x,y), 3.0, fc="r")
-#circle1=plt.Circle((x,y), 2.75, fc="none")
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog='Flow field', description="run scripts and generate flow field")
+    inputgroup = parser.add_mutually_exclusive_group(required=True)
+    inputgroup.add_argument("--run_id", help="Provide Run ID")
+    inputgroup.add_argument("--filename", help="Provide filename")
+    args = parser.parse_args()
 
-ax.add_artist(circle1)
-#plt.arrow(x,y,6,0,head_width=1.0, head_length=1.0, fc='k', ec='k')
+    if args.filename:
+        filename = args.filename
+    else:
+        filename = f"flow/flow_data_{args.run_id}.dat"
 
-ax.set_xlim([(res/2)-16,(res/2.0)+16])
-ax.set_ylim([(res/2)-16,(res/2.0)+16])
-#ax.set_xlim([0,res])
-#ax.set_ylim([0,res])
-ax.set_aspect('equal')
-
-ax.get_xaxis().set_visible(False)
-ax.get_yaxis().set_visible(False)
-
-
-#plt.title(r'$h=0.1$',fontsize=20)
-plt.savefig('flow_stream.pdf')
-# plt.show()
+    fig, ax = plt.subplots(1,1)
+    flow_data(filename, ax)
+    plt.savefig('flow_stream.pdf')
 

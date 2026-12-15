@@ -1,0 +1,10 @@
+Running on host node02.phy.com
+Time is Tue Dec 15 02:54:13 IST 2026
+Filename: /var/spool/slurm/slurmd/job13607/slurm_script
+pe: 40
+beta: -4
+niter: 10000
+nskip: 100
+seed: 69
+id: c3czks
+Time is Tue Dec 15 02:54:13 IST 2026
