@@ -58,14 +58,14 @@ if args.compile:
 Path("jobs").mkdir(exist_ok=True)
 
 for i in range(len(betas)):
-    comp = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[i]}", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[i]}", SIMULJOB, f"./{SOURCEFILE}.out", str(args.pe), str(betas[i]), str(args.niter), str(args.nskip), str(args.seed), run_id_list[i]], capture_output=True, text=True, check=True)
+    comp = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[i]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[i]}", SIMULJOB, f"./{SOURCEFILE}.out", str(args.pe), str(betas[i]), str(args.niter), str(args.nskip), str(args.seed), run_id_list[i]], capture_output=True, text=True, check=True)
     job_id_list.append(str(comp.stdout.split()[0]))
 
 notify("Submitted simulations for all betas")
 
 if args.passive:
-    comp_pull = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-2]}", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-2]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-2]], capture_output=True, text=True, check=True)
-    comp_push = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-1]}", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "-1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1]], capture_output=True, text=True, check=True)
+    comp_pull = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-2]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-2]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-2]], capture_output=True, text=True, check=True)
+    comp_push = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-1]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "-1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1]], capture_output=True, text=True, check=True)
     job_id_list.append(str(comp_pull.stdout.split()[0]))
     job_id_list.append(str(comp_push.stdout.split()[0]))
     notify("Submitted simulations for passive")
