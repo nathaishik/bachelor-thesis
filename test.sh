@@ -19,3 +19,8 @@ echo "seed: $5"
 echo "id: $6"
 
 echo Time is `date`
+
+# echo "Script name: $0"
+# echo "First arg $1"
+# echo "Num $#"
+# echo "All args: $@"
