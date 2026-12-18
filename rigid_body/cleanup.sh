@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --time=3-0
-#SBATCH --output=job_cleanup.out
+#SBATCH --output=job_cleanup_%j.out
 
 echo Running on host `hostname`
 echo Time is `date`

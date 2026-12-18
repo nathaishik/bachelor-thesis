@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --time=3-0
-#SBATCH --output=job_analysis.out
+#SBATCH --output=job_analysis_%j.out
 
 echo Running on host `hostname`
 echo Time is `date`
@@ -14,7 +14,7 @@ module load anaconda3/2024.10
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate thesis
 
-python analysis_slurm.py $@
+python check_traj.py $@
 
 
 echo Time is `date`

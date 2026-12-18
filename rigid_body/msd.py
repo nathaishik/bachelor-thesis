@@ -1,5 +1,4 @@
-from ovito.io import import_file
-from ovito.modifiers import UnwrapTrajectoriesModifier
+from traj import read_lammpstrj, uniform_tail, msd_fft
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
@@ -10,51 +9,15 @@ import argparse
 import scienceplots
 
 def msd_data(filename, dt = 0.02):
-    pipeline = import_file(filename)
+    steps, pos, _, _ = read_lammpstrj(filename)
 
-    unwrap_mod = UnwrapTrajectoriesModifier()
-    pipeline.modifiers.append(unwrap_mod)
-
-    steps, U = [], []
-
-    NFRAMES = pipeline.num_frames
-
-    for frame in range(NFRAMES):
-        data = pipeline.compute(frame)
-        p = data.particles
-        order = np.argsort(p["Particle Identifier"][...])
-        n_heads = int(np.sum(p.particle_types[...] == 1))
-        assert len(order) % n_heads == 0, "atom count not divisible by number of type-1 heads"
-        # n_mono = len(order) // n_heads
-        # pos = p.positions[...][order][:, :2].reshape(n_heads, n_mono, 2)
-        pos = p.positions[...][order][:, :2]
-        
-        # calculation of the mean position
-        # m = pos.mean(axis=1)
-        U.append(pos)
-        steps.append(data.attributes["Timestep"])
-        
-    u = np.array(U)
-    steps = np.array(steps)
-    T, N = u.shape[:2]
-
+    start = uniform_tail(steps)
+    u, steps = pos[start:], steps[start:]
     dstep = np.diff(steps)
-    good = np.where(dstep != dstep[-1])[0]
-    start = good[-1] + 1 if len(good) else 0
-    u, steps = u[start:], steps[start:]
-    T = len(steps)
-    dstep = np.diff(steps)
-
     assert np.all(dstep == dstep[0]), f"non-uniform output spacing: {np.unique(dstep)}"
-    tau = np.arange(T) * dstep[0] * dt
+    tau = np.arange(len(steps)) * dstep[0] * dt
 
-    msd = np.empty(len(tau))
-
-    for m in range(T):
-        d = u[m:] -  u[:T - m]
-        msd[m] = np.mean(np.sum(d**2, axis=-1)) 
-
-    return tau, msd
+    return tau, msd_fft(u)
 
 def msd_fit(tau, msd):
     # the slope curve
@@ -106,15 +69,26 @@ def msd_fit(tau, msd):
     early = np.arange(lo, hi + 1)
 
 
-    late = np.arange(hi + 1, cut)
-    late = late[np.std(slope[late]) < TOL]
-    if len(late) < 3:
+    if len(early) < 2:
+        raise ValueError(f"early regime has only {len(early)} bin(s); cannot fit")
+
+    after = np.arange(hi + 1, cut)
+    if len(after) < 2:
+        raise ValueError(
+            f"no late regime: slope stays within {TOL} of its peak ({slope[peak]:.2f}) "
+            f"up to tau = {np.exp(lntau[-1]):.3g}; trajectory too short for a crossover")
+
+    # late (diffusive) regime: bins after the early window with slope near 1
+    late = after[slope[after] < 1 + TOL]
+    if len(late) < 2:
         print(f"warning: only {len(late)} bins reached slope < {1 + TOL}; "
-              "using the last 3 kept bins for the late fit")
-        late = np.arange(max(hi + 1, cut - 3), cut)
+              f"using the last {min(3, len(after))} bins after the early regime for the late fit")
+        late = after[-3:]
 
     m_b, c_b = np.polyfit(lntau[early], lnmsd[early], 1)
     m_d, c_d = np.polyfit(lntau[late], lnmsd[late], 1)
+    if np.isclose(m_b, m_d):
+        raise ValueError(f"early and late slopes are equal ({m_b:.3f}); no crossover")
     ln_tau_c = (c_d - c_b) / (m_b - m_d)
 
     print(f"kept bins: {cut}/{mask.sum()} (tail cut at tau = {np.exp(lntau[-1]):.3g})")

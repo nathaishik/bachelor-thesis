@@ -76,6 +76,12 @@ if not runs:
 
 t = time.localtime()
 
+def thin(n, npts=3000):
+    """Indices 1..n-1, log- and linearly spaced, for plotting long curves (fits use all points)."""
+    if n <= 2 * npts:
+        return np.arange(1, n)
+    return np.unique(np.concatenate([np.geomspace(1, n - 1, npts), np.linspace(1, n - 1, npts)]).astype(int))
+
 # * ========== ANALYSING ================
 
 if not (args.msd or args.oc):
@@ -124,7 +130,8 @@ for i, (label, run_id) in enumerate(runs):
         notify(f"Analysing {label}")
         if msdplot is not None and msdfit is not None:
             msdTime, msdData = msd_data(filename, dt=0.01)
-            msdplot.loglog(msdTime[1:], msdData[1:], color=color, label=label)
+            pi = thin(len(msdTime))
+            msdplot.loglog(msdTime[pi], msdData[pi], color=color, label=label)
             try:
                 m_b, c_b, m_d, c_d, ln_start, ln_tau_c, ln_end = msd_fit(msdTime[1:], msdData[1:])
                 # fits were done in ln-space: ln MSD = m ln tau + c  =>  MSD = e^c * tau^m
@@ -142,15 +149,21 @@ for i, (label, run_id) in enumerate(runs):
                 msdfit.loglog(tau_d_ext, np.exp(c_d) * tau_d_ext**m_d, color=color, ls=":")
                 tau_c_rows.append((label, tau_c))
                 notify(f"{label}: MSD slopes {m_b:.3f} / {m_d:.3f}, tau_C = {tau_c:.3g}")
+            except ValueError as e:
+                # no crossover in the data: show the raw curve faintly so the panel isn't empty
+                msdfit.loglog(msdTime[pi], msdData[pi], color=color, alpha=0.4,
+                              label=f"{label}: no crossover")
+                notify(f"{label}: MSD fit skipped: {e}")
             except Exception:
                 err(f"MSD fit failed for {label}:\n{traceback.format_exc()}")
         if ocplot is not None and ocfit is not None:
             corrTime, corrData = oc_data(filename, dt=0.01)
-            ocplot.plot(corrTime[1:], corrData[1:], color=color, label=label)
+            pi = thin(len(corrTime))
+            ocplot.plot(corrTime[pi], corrData[pi], color=color, label=label)
             try:
                 kww_beta, tau_r, stopidx = oc_fit(corrTime, corrData)
                 # stretched exponential: C = exp(-(tau/tau_r)^beta_KWW)
-                t_fit = corrTime[1:stopidx]
+                t_fit = corrTime[thin(stopidx)]
                 ocfit.plot(t_fit, np.exp(-(t_fit / tau_r) ** kww_beta), "--", color=color,
                            label=rf"{label}: $\beta_{{KWW}}$={kww_beta:.3f}, $\tau_r$={tau_r:.3g}")
                 notify(f"{label}: OC beta_KWW = {kww_beta:.4f}, tau_r = {tau_r:.4g}")
@@ -169,7 +182,8 @@ for ax in (msdplot, msdfit, ocplot, ocfit):
         ax.grid(True)
         ax.minorticks_on()
         # MSD fit: upper left, keeping the lower right free for the tau_C table
-        ax.legend(loc="upper left" if ax is msdfit else "best")
+        if ax.get_legend_handles_labels()[1]:
+            ax.legend(loc="upper left" if ax is msdfit else "best")
 
 if msdfit is not None and tau_c_rows:
     table = "\n".join([rf"{'β':>6}  {'τ_C':>9}"] +

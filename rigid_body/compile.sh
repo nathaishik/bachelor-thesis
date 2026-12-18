@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --time=3-0
-#SBATCH --output=job_compilation.out
+#SBATCH --output=job_compilation_%j.out
 #SBATCH --gres=gpu:1
 
 echo Running on host `hostname`

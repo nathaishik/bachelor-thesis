@@ -1,4 +1,4 @@
-from ovito.io import import_file
+from traj import read_lammpstrj, uniform_tail, corr_fft
 import argparse
 import numpy as np
 import matplotlib
@@ -10,49 +10,18 @@ import scienceplots
 
 
 def oc_data(filename, dt = 0.01):
-    pipeline = import_file(filename)
+    steps, _, e, _ = read_lammpstrj(filename)
+    assert e is not None, f"{filename} has no mux/muy columns"
+    u = e / np.linalg.norm(e, axis=-1, keepdims=True)       # (T, N, 2) unit orientations
 
-    steps, U = [], []
-
-    NFRAMES = pipeline.num_frames
-
-    for frame in range(NFRAMES):
-        data = pipeline.compute(frame)
-        p = data.particles
-        order = np.argsort(p["Particle Identifier"][...])        # sort by id -> bead j of ABP i at row i*n_mono+j
-        # one head (type 1) per ABP, so n_mono = n_atoms / n_heads
-        # n_heads = int(np.sum(p.particle_types[...] == 1))
-        # assert len(order) % n_heads == 0, "atom count not divisible by number of type-1 "
-        # n_mono = len(order) // n_heads
-        e = p["Dipole Orientation"][...][order][:, :2]   # (N, n_mono, 2)
-        # box = np.diag(data.cell[...])[:2]                        # orthogonal box (Lx, Ly)
-
-        # bead displacements from the head, wrapped by minimum image (bond length << L/2)
-        # d = pos - pos[:, :1, :]
-        # d -= box * np.round(d / box)
-        # head - COM = -(mean displacement of beads from head)
-        # v = -d.mean(axis=1)
-        U.append(e / np.linalg.norm(e, axis=1, keepdims=True))
-        steps.append(data.attributes["Timestep"])
-        
-    u = np.array(U)                                              # (T, N, 2)
-    steps = np.array(steps)
-    T, N = u.shape[:2]
-
-    dstep = np.diff(steps)
-    bad = np.where(dstep != dstep[-1])[0]
-    start = bad[-1] + 1 if len(bad) else 0
+    start = uniform_tail(steps)
     u, steps = u[start:], steps[start:]
-    T = len(steps)
     dstep = np.diff(steps)
-
     assert np.all(dstep == dstep[0]), f"non-uniform output spacing: {np.unique(dstep)}"
-    tau = np.arange(T) * dstep[0] * dt
+    tau = np.arange(len(steps)) * dstep[0] * dt
 
     # C(m) = < u(t0) . u(t0+m) >, averaged over all t0 and all particles
-    C = np.array([(u[m:] * u[:T - m]).sum(axis=-1).mean() for m in range(T)])
-
-    return tau, C
+    return tau, corr_fft(u)
 
 def oc_fit(tau, oc, cmin=0.05, bindec=5):
 
