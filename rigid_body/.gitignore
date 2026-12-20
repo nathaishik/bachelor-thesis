@@ -296,3 +296,23 @@ msd_plots/*
 orientation_corr_plots/*
 *.dat
 *.lammpstrj
+./*.pdf
+
+# NVIDIA Nsight Systems (nsys)
+*.nsys-rep
+*.qdrep
+*.qdrep-nsys
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# NVIDIA Nsight Compute (ncu)
+*.ncu-rep
+*.ncu-prof
+*.ncu-section
+
+# Optional: common default report names if exported without extensions or to a folder
+report*.nsys-rep
+report*.ncu-rep
+profiles/
+
