@@ -2,9 +2,11 @@
 (traj.read_lammpstrj) and computes MSD / OC with FFT correlations (O(T log T)).
 
 Usage: python check_traj.py [--no-msd] [--no-oc] BETA... RUNID... [PULLER_ID PUSHER_ID passive]
-Output: graphs/<start time>_fft.pdf
+Output: <dir of this file>/graphs/<start time>_fft.pdf
+Input:  movies/movie_<RUNID>.lammpstrj, relative to the current working directory
 """
 import argparse
+import os
 import time
 import traceback
 from pathlib import Path
@@ -20,7 +22,10 @@ from traj import read_lammpstrj, uniform_tail, msd_fft, corr_fft
 from msd import msd_fit
 from oc import oc_fit
 
-ERRORFILE = "analysiserror.log"
+# slurm analysis.sh points this into slurm_output/; local runs keep ./analysiserror.log
+ERRORFILE = os.environ.get("ANALYSIS_ERRORFILE", "analysiserror.log")
+# Final graphs always go to rigid_body/graphs, whatever the working directory
+GRAPH_DIR = Path(__file__).resolve().parent / "graphs"
 DT = 0.01
 
 
@@ -107,7 +112,7 @@ if not (args.msd or args.oc):
 
 # * ========== FIGURE ================
 format_time = time.strftime("%Y_%m_%d_%H:%M:%S", time.localtime())
-outfile = f"graphs/{format_time}_fft.pdf"
+outfile = GRAPH_DIR / f"{format_time}_fft.pdf"
 
 plt.style.use(["science", "no-latex"])
 msdplot: Axes | None = None
@@ -133,7 +138,7 @@ if ocplot is not None and ocfit is not None:
     ocplot.set_xlabel("Time"); ocplot.set_ylabel("OC")
     ocfit.set_xlabel("Time"); ocfit.set_ylabel("OC (fit region)")
 
-Path("graphs").mkdir(parents=True, exist_ok=True)
+GRAPH_DIR.mkdir(parents=True, exist_ok=True)
 
 # * ========== ANALYSING ================
 notify("Analysis Started")

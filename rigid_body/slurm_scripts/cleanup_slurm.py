@@ -1,15 +1,16 @@
 """Merge per-run logs into run.log and remove them.
 
-Usage: python cleanup.py <run_id> [<run_id> ...]
+Usage: python cleanup_slurm.py <run_id> [<run_id> ...]
 
-For each run id, appends runlogs/run_<run_id>.log to run.log. Once every
-log has been appended, the processed files are deleted from runlogs/.
+For each run id, appends slurm_output/runlogs/run_<run_id>.log to rigid_body/run.log.
+Once every log has been appended, the processed files are deleted.
 """
 import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-RUNLOG_DIR = BASE_DIR / "runlogs"
+# Per-run logs are slurm housekeeping (slurm_output/runlogs); the merged run.log stays in rigid_body/
+BASE_DIR = Path(__file__).resolve().parent.parent
+RUNLOG_DIR = BASE_DIR / "slurm_output" / "runlogs"
 MAIN_LOG = BASE_DIR / "run.log"
 
 

@@ -4,12 +4,30 @@ import string
 import subprocess
 from pathlib import Path
 
-COMPILEJOB = "compile.sh"
-SIMULJOB = "simulation.sh"
-ERRORFILE = "analysiserror.log"
+# Every job runs with rigid_body/ as its working directory, so the binary and the simulation
+# outputs (movies/, thermo/, flow/, run.log, graphs/) land where the local scripts put them.
+# Housekeeping files (job logs, per-run logs, error log) go to slurm_output/.
+SCRIPT_DIR = Path(__file__).resolve().parent
+RIGID_BODY_DIR = SCRIPT_DIR.parent
+OUTPUT_DIR = RIGID_BODY_DIR / "slurm_output"
+JOBS_DIR = OUTPUT_DIR / "jobs"
+
+COMPILEJOB = str(SCRIPT_DIR / "compile.sh")
+SIMULJOB = str(SCRIPT_DIR / "simulation.sh")
+ANALYSISJOB = str(SCRIPT_DIR / "analysis.sh")
+CLEANUPJOB = str(SCRIPT_DIR / "cleanup.sh")
+ERRORFILE = OUTPUT_DIR / "analysiserror.log"
 SOURCEFILE = "md_mpc"
-ANALYSISJOB = "analysis.sh"
-CLEANUPJOB = "cleanup.sh"
+
+# Slurm does not create the --output directory itself
+JOBS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def sbatch(*args, **kwargs):
+    """sbatch with rigid_body/ as the job's working directory."""
+    return subprocess.run(["sbatch", f"--chdir={RIGID_BODY_DIR}", *args],
+                          capture_output=True, text=True, check=True, **kwargs)
+
 
 def notify(*args):
     msg = " ".join(str(arg) for arg in args)
@@ -51,21 +69,18 @@ for i in range(NS):
     run_id_list.append(short_id("XXXXXX"))
 
 if args.compile:
-    comp = subprocess.run(["sbatch", "--wait", COMPILEJOB, SOURCEFILE], capture_output=True, text=True, check=True)
+    sbatch("--wait", f"--output={JOBS_DIR}/job_compilation_%j.out", COMPILEJOB, SOURCEFILE)
     notify("Compiled")
 
-# Slurm does not create the --output directory itself
-Path("jobs").mkdir(exist_ok=True)
-
 for i in range(len(betas)):
-    comp = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[i]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[i]}", SIMULJOB, f"./{SOURCEFILE}.out", str(args.pe), str(betas[i]), str(args.niter), str(args.nskip), str(args.seed), run_id_list[i]], capture_output=True, text=True, check=True)
+    comp = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[i]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[i]}", SIMULJOB, f"./{SOURCEFILE}.out", str(args.pe), str(betas[i]), str(args.niter), str(args.nskip), str(args.seed), run_id_list[i])
     job_id_list.append(str(comp.stdout.split()[0]))
 
 notify("Submitted simulations for all betas")
 
 if args.passive:
-    comp_pull = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-2]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-2]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-2]], capture_output=True, text=True, check=True)
-    comp_push = subprocess.run(["sbatch", f"--output=jobs/job_{run_id_list[-1]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "-1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1]], capture_output=True, text=True, check=True)
+    comp_pull = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[-2]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-2]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-2])
+    comp_push = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[-1]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "-1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1])
     job_id_list.append(str(comp_pull.stdout.split()[0]))
     job_id_list.append(str(comp_push.stdout.split()[0]))
     notify("Submitted simulations for passive")
@@ -75,9 +90,7 @@ ARGLIST = [*map(str, betas), *run_id_list]
 if args.passive:
     ARGLIST.append("passive")
 
-subprocess.run(["sbatch", f"--dependency=afterok:{AFTEROK}", "--kill-on-invalid-dep=yes", ANALYSISJOB, *ARGLIST])
-notify("Submitted cleanup job")
-subprocess.run(["sbatch", f"--dependency=afterok:{AFTEROK}", "--kill-on-invalid-dep=yes", CLEANUPJOB, *run_id_list])
+sbatch(f"--dependency=afterok:{AFTEROK}", "--kill-on-invalid-dep=yes", f"--output={JOBS_DIR}/job_analysis_%j.out", ANALYSISJOB, *ARGLIST)
 notify("Submitted analysis job")
-    
-    
+sbatch(f"--dependency=afterok:{AFTEROK}", "--kill-on-invalid-dep=yes", f"--output={JOBS_DIR}/job_cleanup_%j.out", CLEANUPJOB, *run_id_list)
+notify("Submitted cleanup job")

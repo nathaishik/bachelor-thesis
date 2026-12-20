@@ -1154,8 +1154,10 @@ char run_id[64] = "XXXXXX";
 char runlog_str[128] = "run.log";
 if (cli_run_id != NULL) {
 	snprintf(run_id, sizeof run_id, "%s", cli_run_id);
-	mkdir("runlogs", 0755);
-	snprintf(runlog_str, sizeof runlog_str, "runlogs/run_%s.log", run_id);
+	// slurm runs: per-run log goes to slurm_output/runlogs (merged into run.log by cleanup_slurm.py)
+	mkdir("slurm_output", 0755);
+	mkdir("slurm_output/runlogs", 0755);
+	snprintf(runlog_str, sizeof runlog_str, "slurm_output/runlogs/run_%s.log", run_id);
 } else {
 	short_id(run_id);
 }

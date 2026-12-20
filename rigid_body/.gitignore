@@ -291,6 +291,10 @@ pyrightconfig.json
 
 # PROJECT SPECIFIC
 
+# Everything the slurm pipeline writes (keep the folder itself: sbatch needs it to exist)
+slurm_output/*
+!slurm_output/.gitkeep
+
 movies/*
 msd_plots/*
 orientation_corr_plots/*
@@ -314,5 +318,6 @@ orientation_corr_plots/*
 # Optional: common default report names if exported without extensions or to a folder
 report*.nsys-rep
 report*.ncu-rep
-profiles/
+profile/
+profile_output/
 

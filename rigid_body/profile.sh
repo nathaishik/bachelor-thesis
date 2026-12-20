@@ -1,5 +1,5 @@
-nvcc -O2 -g -arch=sm_75 -lineinfo -o profile_$1.out $1.cu
-echo "\n\n\n-------------------------------------" >> profilestats_$1.log
+nvcc -O2 -g -arch=sm_75 -lineinfo -o profile/profile_$1.out $1.cu
+echo "-------------------------------------" >> profile/profilestats_$1.log
 sudo env "PATH=$PATH" nsys profile --stats=true \
      --trace=cuda,nvtx,osrt \
      --cuda-um-cpu-page-faults=true --cuda-um-gpu-page-faults=true \
@@ -7,7 +7,11 @@ sudo env "PATH=$PATH" nsys profile --stats=true \
      --sample=process-tree --cpuctxsw=process-tree --backtrace=dwarf \
      --cudabacktrace=all \
      --force-overwrite true \
-     ./profile_$1.out 40 -4 100 0 69 >> profilestats_$1.log
+     -o profile/nsys_report_$1 ./profile/profile_$1.out profile/INPUT.txt >> profile/profilestats_$1.log
 sudo env "PATH=$PATH" ncu --set full --import-source yes \
-     -o ncu_small_$1 ./profile_$1.out 40 -4 3 0 69 >> profilestats_$1.log
-sudo chown $USER:$USER ncu_small_$1.ncu-rep
+     -o ncu_report_$1 ./profile/profile_$1.out profile/INPUT.txt >> profile/profilestats_$1.log
+sudo chown $USER:$USER ./profile/ncu_report_$1.ncu-rep
+
+nsys export --type=jsonlines --force-overwrite true -o profile_output/nsys_report_$1.jsonl profile/nsys_report_$1.nsys-rep
+ncu --import profile/ncu_report_$1.ncu-rep --page raw --csv --print-units base > profile_output/ncu_raw_$1.csv
+
