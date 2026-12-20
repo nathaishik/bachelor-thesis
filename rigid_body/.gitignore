@@ -318,6 +318,8 @@ orientation_corr_plots/*
 # Optional: common default report names if exported without extensions or to a folder
 report*.nsys-rep
 report*.ncu-rep
-profile/
-profile_output/
-
+profile/*
+profile_output/*
+!profile/.gitkeep
+!profile_output/.gitkeep
+*.zip
