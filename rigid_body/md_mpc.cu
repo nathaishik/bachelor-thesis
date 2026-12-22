@@ -7,6 +7,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <limits.h>
 #include <cuda.h>
 #include "helper_cuda.h"
 #include <curand_kernel.h>
@@ -1109,6 +1110,19 @@ void short_id(char *dest)
 }
 
 
+// Change into the folder holding this executable, so outputs land next to the code
+// whatever directory the job was launched from
+static void chdir_to_exe_dir(void)
+{
+	char exe[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+	if (n <= 0) { perror("readlink /proc/self/exe"); exit(-1); }
+	exe[n] = '\0';
+	char *slash = strrchr(exe, '/');
+	if (slash) *slash = '\0';
+	if (chdir(exe) != 0) { perror("chdir to executable dir"); exit(-1); }
+}
+
 int main (int argc, char*argv[]) {
 
 const char *cli_run_id = NULL;   // run id given on the command line (optional 6th arg)
@@ -1147,6 +1161,9 @@ unsigned int Frcount = n_rfluid;
 unsigned int Fgcount = n_gfluid;
 unsigned int Fpcount = n_fluid;
 unsigned int Cpcount = n_cell;
+
+// everything written from here on goes into the executable's folder
+chdir_to_exe_dir();
 
 // unique id for this run, used to tag all output files
 srand(time(NULL) ^ getpid());

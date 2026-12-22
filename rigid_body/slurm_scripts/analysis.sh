@@ -16,7 +16,8 @@ conda activate thesis
 
 mkdir -p slurm_output
 export ANALYSIS_ERRORFILE=slurm_output/analysiserror.log
-python check_traj.py "$@"
+# jobs run with --chdir=<this sim folder>; the shared analysis code lives in <repo root>/analysis
+python ../analysis/plotting.py --dir "$PWD" "$@"
 
 
 echo Time is `date`

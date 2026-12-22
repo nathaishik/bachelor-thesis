@@ -2,13 +2,13 @@
 
 Usage: python cleanup_slurm.py <run_id> [<run_id> ...]
 
-For each run id, appends slurm_output/runlogs/run_<run_id>.log to rigid_body/run.log.
+For each run id, appends slurm_output/runlogs/run_<run_id>.log to <sim folder>/run.log.
 Once every log has been appended, the processed files are deleted.
 """
 import sys
 from pathlib import Path
 
-# Per-run logs are slurm housekeeping (slurm_output/runlogs); the merged run.log stays in rigid_body/
+# Per-run logs are slurm housekeeping (slurm_output/runlogs); the merged run.log stays in the sim folder
 BASE_DIR = Path(__file__).resolve().parent.parent
 RUNLOG_DIR = BASE_DIR / "slurm_output" / "runlogs"
 MAIN_LOG = BASE_DIR / "run.log"

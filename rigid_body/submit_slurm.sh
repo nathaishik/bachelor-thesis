@@ -5,7 +5,8 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --time=3-0
-#SBATCH --output=slurm_output/job_submission_%j.out
+# Submit from the repo root: sbatch rigid_body/submit_slurm.sh
+#SBATCH --output=rigid_body/slurm_output/job_submission_%j.out
 
 echo Running on host `hostname`
 echo Time is `date`
@@ -14,7 +15,7 @@ module load anaconda3/2024.10
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate thesis
 
-python slurm_scripts/main_slurm.py --betas -4 -2 0 2 4 --pe 40 --niter 100000 --nskip 0 --seed 123 --passive
+python rigid_body/slurm_scripts/main_slurm.py --betas -4 -2 0 2 4 --pe 40 --niter 100000 --nskip 0 --seed 123 --passive
 
 
 echo Time is `date`

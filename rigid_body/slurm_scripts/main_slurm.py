@@ -4,12 +4,12 @@ import string
 import subprocess
 from pathlib import Path
 
-# Every job runs with rigid_body/ as its working directory, so the binary and the simulation
+# Every job runs with its sim folder (the parent of slurm_scripts/, e.g. rigid_body/ or multi/) as its working directory, so the binary and the simulation
 # outputs (movies/, thermo/, flow/, run.log, graphs/) land where the local scripts put them.
 # Housekeeping files (job logs, per-run logs, error log) go to slurm_output/.
 SCRIPT_DIR = Path(__file__).resolve().parent
-RIGID_BODY_DIR = SCRIPT_DIR.parent
-OUTPUT_DIR = RIGID_BODY_DIR / "slurm_output"
+SIM_DIR = SCRIPT_DIR.parent
+OUTPUT_DIR = SIM_DIR / "slurm_output"
 JOBS_DIR = OUTPUT_DIR / "jobs"
 
 COMPILEJOB = str(SCRIPT_DIR / "compile.sh")
@@ -24,8 +24,8 @@ JOBS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def sbatch(*args, **kwargs):
-    """sbatch with rigid_body/ as the job's working directory."""
-    return subprocess.run(["sbatch", f"--chdir={RIGID_BODY_DIR}", *args],
+    """sbatch with the sim folder as the job's working directory."""
+    return subprocess.run(["sbatch", f"--chdir={SIM_DIR}", *args],
                           capture_output=True, text=True, check=True, **kwargs)
 
 

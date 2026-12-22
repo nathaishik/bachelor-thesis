@@ -1,0 +1,23 @@
+[project]
+name = "bachelor-thesis"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "aishiknath aishiknath", email = "aishiknath@admin-63.iisclab.internal" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "ovito>=3.18.0",
+    "scienceplots>=2.2.2",
+    "telert>=0.3.2",
+]
+
+[project.scripts]
+bachelor-thesis = "bachelor_thesis:main"
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

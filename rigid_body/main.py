@@ -1,6 +1,10 @@
 import argparse
 import subprocess
+import sys
+from pathlib import Path
 from telert import send
+# msd.py / oc.py now live in <repo root>/analysis
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "analysis"))
 from msd import msd_data, msd_fit
 from oc import oc_data, oc_fit
 import numpy as np
