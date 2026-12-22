@@ -5,7 +5,20 @@ from matplotlib.pyplot import cm
 import argparse
 from pathlib import Path
 
+
+def flow_file(sim_dir, run_id):
+    """Path of the flow field written by run <run_id> in the simulation folder <sim_dir>."""
+    return Path(sim_dir) / "flow" / f"flow_data_{run_id}.dat"
+
+
+def has_flow(filename):
+    """True if the flow file exists and holds data (runs without flow output leave it empty)."""
+    p = Path(filename)
+    return p.is_file() and p.stat().st_size > 0
+
+
 def flow_data(filename, ax):
+    """Streamlines of the flow field in <filename> on <ax>, coloured by |v|. Returns the StreamplotSet."""
     data = np.loadtxt(filename, dtype=float)
     npart = len(data)
 
@@ -46,14 +59,15 @@ def flow_data(filename, ax):
     #plt.quiver(X, Y, U, V,color='black',scale = 10,width = 0.01)
     #plt.quiver(X, Y, U, V,color='black')
 
-    ax.streamplot(xi, yi, ui, vi, density=5.5, arrowstyle='->',linewidth=1.2)
+    speed = np.hypot(ui, vi)
+    strm = ax.streamplot(xi, yi, ui, vi, color=speed, cmap='viridis', density=5.5, arrowstyle='->', linewidth=1.2)
     #plt.streamplot(xi, yi, ui, vi, density=4.6, linewidth=1.25, arrowsize=0.8)
 
     x=32
     y=32
 
     #plt.scatter(x, y, s=3000, marker='o', color='r',zorder=1)
-    circle1=ax.Circle((x,y), 3.0, fc="r")
+    circle1=plt.Circle((x,y), 3.0, fc="r")
     #circle1=plt.Circle((x,y), 2.75, fc="none")
 
     ax.add_artist(circle1)
@@ -67,7 +81,8 @@ def flow_data(filename, ax):
 
     ax.get_xaxis().set_visible(False)
     ax.get_yaxis().set_visible(False)
-    
+    return strm
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog='Flow field', description="run scripts and generate flow field")
@@ -80,7 +95,7 @@ if __name__ == "__main__":
     if args.filename:
         filename = args.filename
     else:
-        filename = Path(args.dir) / "flow" / f"flow_data_{args.run_id}.dat"
+        filename = flow_file(args.dir, args.run_id)
 
     fig, ax = plt.subplots(1,1)
     flow_data(filename, ax)
