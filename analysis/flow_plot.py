@@ -30,7 +30,7 @@ def flow_data(filename, ax):
 
     norm = np.max(np.abs(l))
 
-    print(norm)
+    # print(norm)
 
     ncell=1
     res=int(math.sqrt(npart))
