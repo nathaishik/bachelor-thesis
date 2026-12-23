@@ -7,8 +7,9 @@ import numpy as np
 def read_lammpstrj(filename):
     """Read a text LAMMPS dump with a constant atom count and box.
 
-    Returns (steps, pos, mu, box): steps (T,), unwrapped xy positions (T, N, 2) sorted by id,
-    xy dipole orientation (T, N, 2) or None, box lengths (Lx, Ly).
+    Returns (steps, pos, mu, box, types): steps (T,), unwrapped xy positions (T, N, 2) sorted by id,
+    xy dipole orientation (T, N, 2) or None, box lengths (Lx, Ly), particle types (N,) int from the
+    first frame (all ones if the dump has no type column).
     """
     with open(filename) as f:
         lines = f.read().splitlines()
@@ -45,7 +46,9 @@ def read_lammpstrj(filename):
         pos = np.concatenate([pos[:1], pos[:1] + np.cumsum(d, axis=0)])
 
     mu = data[:, :, [cols.index("mux"), cols.index("muy")]] if "mux" in cols else None
-    return steps, pos, mu, box
+    types = (data[0, :, cols.index("type")].astype(np.int64) if "type" in cols
+             else np.ones(n_atoms, dtype=np.int64))
+    return steps, pos, mu, box, types
 
 
 def uniform_tail(steps):
@@ -82,7 +85,7 @@ def corr_fft(u):
     T = len(u)
     return (_autocorr_sum(u) / (T - np.arange(T))[:, None]).mean(axis=1)
 
-def rdf_fft(pos, box, dr=0.5, rmax=None, h=None):
+def rdf_fft(pos, box, dr=0.5, rmax=None, h=None, pos_b=None):
     """Radial distribution function g(r) in a periodic 2D box via FFT density autocorrelation.
 
     pos: (T, N, 2) positions (wrapped or unwrapped), box: (Lx, Ly). Each frame's particles are
@@ -90,11 +93,19 @@ def rdf_fft(pos, box, dr=0.5, rmax=None, h=None):
     counts at every grid displacement (minimum image comes free from the periodic FFT), O(M log M)
     per frame for M grid cells instead of O(N^2). The self term is removed and each r-shell is
     normalised by the number of grid cells it contains, so an ideal gas gives g = 1 exactly.
+    With pos_b (T, N_b, 2), gives the cross g_ab(r) between pos and pos_b instead (from the
+    cross-spectrum R_a R_b*, no self term, pair density N_a N_b / A).
     Returns (r, g): bin centres and g(r) averaged over frames, for r < rmax (default min(box)/2).
     """
     pos = np.asarray(pos, dtype=float)
     T, N, _ = pos.shape
-    if N < 2:
+    cross = pos_b is not None
+    if cross:
+        pos_b = np.asarray(pos_b, dtype=float)
+        Nb = pos_b.shape[1]
+        if N < 1 or Nb < 1:
+            raise ValueError(f"cross g(r) needs particles of both kinds, got {N} and {Nb}")
+    elif N < 2:
         raise ValueError(f"g(r) needs at least 2 particles, got {N}")
     box = np.asarray(box, dtype=float)
     if rmax is None:
@@ -106,15 +117,27 @@ def rdf_fft(pos, box, dr=0.5, rmax=None, h=None):
 
     # pair counts summed over frames at every grid displacement
     acc = np.zeros((nx, ny))
-    ix = np.floor((pos[..., 0] % box[0]) / hx).astype(np.int64) % nx    # (T, N)
-    iy = np.floor((pos[..., 1] % box[1]) / hy).astype(np.int64) % ny
-    flat = ix * ny + iy
+    def cells_of(p):
+        ix = np.floor((p[..., 0] % box[0]) / hx).astype(np.int64) % nx    # (T, N)
+        iy = np.floor((p[..., 1] % box[1]) / hy).astype(np.int64) % ny
+        return ix * ny + iy
+
+    def spectrum(flat_k):
+        rho = np.bincount(flat_k, minlength=nx * ny).reshape(nx, ny).astype(float)
+        return np.fft.rfft2(rho)
+
+    flat = cells_of(pos)
+    flat_b = cells_of(pos_b) if cross else None
     for k in range(T):
-        rho = np.bincount(flat[k], minlength=nx * ny).reshape(nx, ny).astype(float)
-        R = np.fft.rfft2(rho)
-        power = R.real ** 2 + R.imag ** 2          # |R|^2, real
-        acc += np.fft.irfft2(power, s=(nx, ny))
-    acc[0, 0] -= T * N                      # remove i == j
+        R = spectrum(flat[k])
+        if cross:
+            # sum_ij delta(x - (r_bj - r_ai)): counts b-particles at displacement x from a-particles
+            acc += np.fft.irfft2(np.conj(R) * spectrum(flat_b[k]), s=(nx, ny))
+        else:
+            power = R.real ** 2 + R.imag ** 2      # |R|^2, real
+            acc += np.fft.irfft2(power, s=(nx, ny))
+    if not cross:
+        acc[0, 0] -= T * N                  # remove i == j
 
     # |displacement| of every grid cell (signed, minimum image), then shell sums
     dx = np.fft.fftfreq(nx) * nx * hx
@@ -126,7 +149,7 @@ def rdf_fft(pos, box, dr=0.5, rmax=None, h=None):
     pairs = np.bincount(b, weights=acc.ravel()[keep], minlength=nbins)
     cells = np.bincount(b, minlength=nbins)
 
-    density = N * (N - 1) / (box[0] * box[1])        # pair density per unit area, per frame
+    density = (N * Nb if cross else N * (N - 1)) / (box[0] * box[1])        # pair density per unit area, per frame
     with np.errstate(invalid="ignore", divide="ignore"):
         g = pairs / (T * density * cells * hx * hy)
     r = (np.arange(nbins) + 0.5) * dr

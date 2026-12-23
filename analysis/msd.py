@@ -10,7 +10,7 @@ from pathlib import Path
 import scienceplots
 
 def msd_data(filename, dt = 0.02):
-    steps, pos, _, _ = read_lammpstrj(filename)
+    steps, pos, _, _, _ = read_lammpstrj(filename)
 
     start = uniform_tail(steps)
     u, steps = pos[start:], steps[start:]

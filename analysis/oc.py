@@ -11,7 +11,7 @@ import scienceplots
 
 
 def oc_data(filename, dt = 0.01):
-    steps, _, e, _ = read_lammpstrj(filename)
+    steps, _, e, _, _ = read_lammpstrj(filename)
     assert e is not None, f"{filename} has no mux/muy columns"
     u = e / np.linalg.norm(e, axis=-1, keepdims=True)       # (T, N, 2) unit orientations
 

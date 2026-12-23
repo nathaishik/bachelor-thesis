@@ -1,6 +1,7 @@
 """Run the simulations, then hand the analysis to plotting.py
-(reads each trajectory once: FFT MSD / OC, flow field page, g(r) page).
-Every run gives one curve per plot: MSD, OC and g(r) are over all swimmers, whatever their species.
+(reads each trajectory once: FFT MSD / OC page, g(r) page, flow field page).
+Every run gives one curve per plot over all swimmers; with --pp_frac, plotting.py also adds pages
+per species (type 1 = beta1, type 2 = beta2): MSD / OC, g(r), cross g12(r) and D vs pp_frac.
 
 Usage: python analysis/main.py --dir SIMDIR [--source md_mpc] [--betas B...] [--pp_frac F...]
                           [--runids ID... | --files F...] [--passive PULLER_ID PUSHER_ID]
