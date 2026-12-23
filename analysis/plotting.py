@@ -200,7 +200,7 @@ for i, (label, run_id) in enumerate(runs if do_traj else []):
                 tau_c_rows.append((label, tau_c))
                 notify(f"{label}: MSD slopes {m_b:.3f} / {m_d:.3f}, tau_C = {tau_c:.3g}")
             except ValueError as e:
-                msdfit.loglog(tau[pi], msd[pi], color=color, alpha=0.4,
+                msdfit.loglog(tau[pi], msd[pi], color=color, alpha=0.2,
                               label=f"{label}: no crossover")
                 notify(f"{label}: MSD fit skipped: {e}")
             except Exception:
