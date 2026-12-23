@@ -1,7 +1,7 @@
 import math
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.pyplot import cm
+from matplotlib.patches import Circle
 import argparse
 from pathlib import Path
 
@@ -67,7 +67,7 @@ def flow_data(filename, ax):
     y=32
 
     #plt.scatter(x, y, s=3000, marker='o', color='r',zorder=1)
-    circle1=plt.Circle((x,y), 3.0, fc="r")
+    circle1=Circle((x,y), 3.0, fc="r")
     #circle1=plt.Circle((x,y), 2.75, fc="none")
 
     ax.add_artist(circle1)

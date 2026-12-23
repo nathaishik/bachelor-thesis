@@ -1,9 +1,10 @@
 """FFT version of analysis_slurm.py: same arguments, same plots, but reads each trajectory once
 (traj.read_lammpstrj) and computes MSD / OC with FFT correlations (O(T log T)).
 
-Usage: python analysis/plotting.py [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] -- BETA... RUNID... [PULLER_ID PUSHER_ID passive]
+Usage: python analysis/plotting.py [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PULLER_ID PUSHER_ID passive]
+LABEL is a beta (single-species runs, e.g. rigid_body) or BETA1,BETA2,PP_FRAC (two-species runs, e.g. multi).
 Input:  SIMDIR/movies/movie_<RUNID>.lammpstrj, SIMDIR/flow/flow_data_<RUNID>.dat (flow page, if present)
-Output: SIMDIR/graphs/<start time>_fft.pdf (page 1: MSD / OC, page 2: flow fields)
+Output: SIMDIR/graphs/<start time>_fft.pdf (page 1: MSD / OC, page 2: flow fields, page 3: g(r))
 SIMDIR is the simulation folder (e.g. rigid_body or multi); it defaults to the current directory.
 """
 import argparse
@@ -20,7 +21,7 @@ from matplotlib.axes import Axes
 from matplotlib.backends.backend_pdf import PdfPages
 import scienceplots
 
-from traj import read_lammpstrj, uniform_tail, msd_fft, corr_fft
+from traj import read_lammpstrj, uniform_tail, msd_fft, corr_fft, rdf_fft
 from msd import msd_fit
 from oc import oc_fit
 from flow_plot import flow_data, flow_file, has_flow
@@ -39,6 +40,16 @@ def err(trace):
     notify(f"ERROR: {trace}")
 
 
+def run_label(item):
+    """'2' -> '2'; '-2,2,0.5' -> '(-2,2) f=0.5' (beta pair and pp_frac of a two-species run)."""
+    nums = [float(x) for x in item.split(",")]
+    if len(nums) == 1:
+        return f"{nums[0]:g}"
+    if len(nums) == 3:
+        return f"({nums[0]:g},{nums[1]:g}) f={nums[2]:g}"
+    raise ValueError(f"expected BETA or BETA1,BETA2,PP_FRAC, got {item!r}")
+
+
 def thin(n, npts=3000):
     """Indices 1..n-1, log- and linearly spaced, for plotting long curves (fits use all points)."""
     if n <= 2 * npts:
@@ -48,8 +59,8 @@ def thin(n, npts=3000):
 
 
 def load(filename, dt=DT):
-    """Read once; return lag times, unwrapped positions and unit orientations on the uniform part."""
-    steps, pos, mu, _ = read_lammpstrj(filename)
+    """Read once; return lag times, unwrapped positions, unit orientations (uniform part) and box."""
+    steps, pos, mu, box = read_lammpstrj(filename)
     start = uniform_tail(steps)
     steps, pos = steps[start:], pos[start:]
     dstep = np.diff(steps)
@@ -59,23 +70,26 @@ def load(filename, dt=DT):
     if mu is not None:
         mu = mu[start:]
         u = mu / np.linalg.norm(mu, axis=-1, keepdims=True)
-    return tau, pos, u
+    return tau, pos, u, box
 
 
 # * ========== PARSING ARGS ================
 parser = argparse.ArgumentParser(
     description="Graph Plotter (FFT)",
-    usage="%(prog)s [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] -- BETA... RUNID... [PULLER_ID PUSHER_ID passive]",
+    usage="%(prog)s [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PULLER_ID PUSHER_ID passive]",
 )
 parser.add_argument("--dir", default=".",
                     help="simulation folder: reads SIMDIR/movies, writes SIMDIR/graphs (default: cwd)")
 parser.add_argument("items", nargs="*",
-                    help="betas, then one run ID per beta; if the last item is 'passive', "
+                    help="labels (BETA or BETA1,BETA2,PP_FRAC), then one run ID per label; if the last item is 'passive', "
                          "two extra run IDs (puller, then pusher) follow the beta run IDs")
 parser.add_argument("--msd", action=argparse.BooleanOptionalAction, default=True)
 parser.add_argument("--oc", action=argparse.BooleanOptionalAction, default=True)
 parser.add_argument("--flow", action=argparse.BooleanOptionalAction, default=True,
                     help="add a page with the flow field of every run that has a flow file")
+parser.add_argument("--rdf", action=argparse.BooleanOptionalAction, default=True,
+                    help="add a page with the radial distribution function g(r) of every run")
+parser.add_argument("--rdf-dr", type=float, default=0.5, help="g(r) bin width (default 0.5)")
 args = parser.parse_args()
 
 SIM_DIR = Path(args.dir).resolve()
@@ -100,13 +114,13 @@ if n_active2 < 0 or n_active2 % 2 != 0:
 
 n_betas = n_active2 // 2
 try:
-    beta_range = [float(b) for b in items[:n_betas]]
+    labels = [run_label(b) for b in items[:n_betas]]
 except ValueError:
-    notify(f"Could not parse betas: {items[:n_betas]}")
+    notify(f"Could not parse labels: {items[:n_betas]}")
     exit(4)
 run_id_list = items[n_betas:2 * n_betas]
 
-runs = [(f"{b:g}", rid) for b, rid in zip(beta_range, run_id_list)]
+runs = list(zip(labels, run_id_list))
 if passive:
     puller_id, pusher_id = items[2 * n_betas:]
     runs += [("puller", puller_id), ("pusher", pusher_id)]
@@ -115,9 +129,9 @@ if not runs:
     notify("No runs given. Nothing to analyse.")
     exit(4)
 
-do_traj = args.msd or args.oc
+do_traj = args.msd or args.oc or args.rdf
 if not (do_traj or args.flow):
-    notify("--no-msd, --no-oc and --no-flow all passed. Skipping analysis.")
+    notify("--no-msd, --no-oc, --no-flow and --no-rdf all passed. Skipping analysis.")
     exit(0)
 
 # * ========== FIGURE ================
@@ -154,6 +168,7 @@ GRAPH_DIR.mkdir(parents=True, exist_ok=True)
 # * ========== ANALYSING ================
 notify("Analysis Started")
 tau_c_rows = []   # (label, tau_C) for the table on the MSD fit panel
+rdf_rows = []     # (label, color, r, g) for the g(r) page
 
 for i, (label, run_id) in enumerate(runs if do_traj else []):
     filename = str(SIM_DIR / "movies" / f"movie_{run_id}.lammpstrj")
@@ -161,7 +176,7 @@ for i, (label, run_id) in enumerate(runs if do_traj else []):
     try:
         notify(f"Analysing {label}")
         t0 = time.time()
-        tau, pos, u = load(filename)
+        tau, pos, u, box = load(filename)
         notify(f"  read {len(tau)} frames in {time.time() - t0:.1f} s")
 
         if msdplot is not None and msdfit is not None:
@@ -207,8 +222,21 @@ for i, (label, run_id) in enumerate(runs if do_traj else []):
             except Exception:
                 err(f"OC fit failed for {label}:\n{traceback.format_exc()}")
 
+        if args.rdf:
+            if pos.shape[1] < 2:
+                notify(f"{label}: only {pos.shape[1]} particle, skipping g(r)")
+            else:
+                try:
+                    t0 = time.time()
+                    r, g = rdf_fft(pos, box, dr=args.rdf_dr)
+                    rdf_rows.append((label, color, r, g))
+                    notify(f"  g(r) (FFT) in {time.time() - t0:.1f} s")
+                except Exception:
+                    err(f"g(r) failed for {label}:\n{traceback.format_exc()}")
+
         notify(f"Analysed {label}")
-        fig.savefig(outfile, bbox_inches="tight")
+        if fig is not None:
+            fig.savefig(outfile, bbox_inches="tight")
     except Exception:
         err(traceback.format_exc())
         exit(5)
@@ -221,8 +249,9 @@ for ax in (msdplot, msdfit, ocplot, ocfit):
             ax.legend(loc="upper left" if ax is msdfit else "best")
 
 if msdfit is not None and tau_c_rows:
-    table = "\n".join([rf"{'β':>6}  {'τ_C':>9}"] +
-                      [f"{b:>6}  {tc:>9.3g}" for b, tc in tau_c_rows])
+    w = max(6, *(len(b) for b, _ in tau_c_rows))
+    table = "\n".join([rf"{'β':>{w}}  {'τ_C':>9}"] +
+                      [f"{b:>{w}}  {tc:>9.3g}" for b, tc in tau_c_rows])
     msdfit.text(0.98, 0.02, table, transform=msdfit.transAxes, ha="right", va="bottom",
                 family="monospace", fontsize="small",
                 bbox=dict(boxstyle="round", facecolor="white", alpha=0.8))
@@ -254,7 +283,21 @@ if args.flow:
     else:
         notify("No flow files found for any run; no flow page.")
 
-pages = [f for f in (fig, flow_fig) if f is not None]
+# * ========== RADIAL DISTRIBUTION ================
+rdf_fig = None
+if args.rdf and rdf_rows:
+    rdf_fig, rax = plt.subplots(figsize=(7, 5))
+    rdf_fig.suptitle("Radial distribution function")
+    for label, color, r, g in rdf_rows:
+        rax.plot(r, g, color=color,
+                 label=rf"$\beta$ = {label}" if label not in ("puller", "pusher") else f"passive {label}")
+    rax.axhline(1, color="k", lw=0.8, ls="--")
+    rax.set_xlabel("r"); rax.set_ylabel("g(r)")
+    rax.grid(True); rax.minorticks_on(); rax.legend(loc="best")
+elif args.rdf:
+    notify("No g(r) computed for any run; no g(r) page.")
+
+pages = [f for f in (fig, flow_fig, rdf_fig) if f is not None]
 if pages:
     with PdfPages(outfile) as pdf:
         for page in pages:

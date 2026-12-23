@@ -81,3 +81,53 @@ def corr_fft(u):
     """C(m) = < u(t) . u(t+m) > over t and particles. u: (T, N, D). O(T log T)."""
     T = len(u)
     return (_autocorr_sum(u) / (T - np.arange(T))[:, None]).mean(axis=1)
+
+def rdf_fft(pos, box, dr=0.5, rmax=None, h=None):
+    """Radial distribution function g(r) in a periodic 2D box via FFT density autocorrelation.
+
+    pos: (T, N, 2) positions (wrapped or unwrapped), box: (Lx, Ly). Each frame's particles are
+    binned onto a grid of cell size ~h (default dr/4); |FFT|^2 of that density gives the pair
+    counts at every grid displacement (minimum image comes free from the periodic FFT), O(M log M)
+    per frame for M grid cells instead of O(N^2). The self term is removed and each r-shell is
+    normalised by the number of grid cells it contains, so an ideal gas gives g = 1 exactly.
+    Returns (r, g): bin centres and g(r) averaged over frames, for r < rmax (default min(box)/2).
+    """
+    pos = np.asarray(pos, dtype=float)
+    T, N, _ = pos.shape
+    if N < 2:
+        raise ValueError(f"g(r) needs at least 2 particles, got {N}")
+    box = np.asarray(box, dtype=float)
+    if rmax is None:
+        rmax = box.min() / 2
+    if h is None:
+        h = dr / 4
+    nx, ny = (int(np.ceil(L / h)) for L in box)
+    hx, hy = box[0] / nx, box[1] / ny
+
+    # pair counts summed over frames at every grid displacement
+    acc = np.zeros((nx, ny))
+    ix = np.floor((pos[..., 0] % box[0]) / hx).astype(np.int64) % nx    # (T, N)
+    iy = np.floor((pos[..., 1] % box[1]) / hy).astype(np.int64) % ny
+    flat = ix * ny + iy
+    for k in range(T):
+        rho = np.bincount(flat[k], minlength=nx * ny).reshape(nx, ny).astype(float)
+        R = np.fft.rfft2(rho)
+        power = R.real ** 2 + R.imag ** 2          # |R|^2, real
+        acc += np.fft.irfft2(power, s=(nx, ny))
+    acc[0, 0] -= T * N                      # remove i == j
+
+    # |displacement| of every grid cell (signed, minimum image), then shell sums
+    dx = np.fft.fftfreq(nx) * nx * hx
+    dy = np.fft.fftfreq(ny) * ny * hy
+    dist = np.hypot(dx[:, None], dy[None, :]).ravel()
+    nbins = int(np.floor(rmax / dr))
+    keep = dist < nbins * dr
+    b = (dist[keep] / dr).astype(np.int64)
+    pairs = np.bincount(b, weights=acc.ravel()[keep], minlength=nbins)
+    cells = np.bincount(b, minlength=nbins)
+
+    density = N * (N - 1) / (box[0] * box[1])        # pair density per unit area, per frame
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = pairs / (T * density * cells * hx * hy)
+    r = (np.arange(nbins) + 0.5) * dr
+    return r, g

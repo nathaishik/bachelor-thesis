@@ -15,6 +15,20 @@
 #include <thrust/device_ptr.h>
 
 #include <cooperative_groups.h>
+#include <random>
+
+// error checking macro
+#define cudaCheckErrors(msg) \
+    do { \
+        cudaError_t __err = cudaGetLastError(); \
+        if (__err != cudaSuccess) { \
+            fprintf(stderr, "Fatal error: %s (%s at %s:%d)\n", \
+                msg, cudaGetErrorString(__err), \
+                __FILE__, __LINE__); \
+            fprintf(stderr, "*** FAILED - ABORTING\n"); \
+            exit(1); \
+        } \
+    } while (0)
 
 namespace cg = cooperative_groups;
 
@@ -25,10 +39,9 @@ namespace cg = cooperative_groups;
 #define  my_max(x,y)		(((x) >= (y)) ? (x) : (y))
 #define  my_min(x,y)		(((x) <= (y)) ? (x) : (y))
 
-#define  LLx			64.0
-#define  LLy			64.0
+#define  LLx			80.0
+#define  LLy			80.0
 
-#define  n_bead			5
 
 #define  n_cellx		((int)LLx)
 #define  n_celly		((int)LLy)
@@ -70,6 +83,9 @@ namespace cg = cooperative_groups;
 
 #define  SMALL			0.0001
 
+#define  AREA_FRACTION  0.4
+#define  n_bead			static_cast<int>((AREA_FRACTION*LLx*LLy)/(PI*radiusA2))
+
 
 typedef struct{
 	unsigned int neighP[maxneigh];
@@ -80,6 +96,7 @@ typedef struct{
 	float2 rshift, tmpshift;
 	double2 msdp[n_bead];
 	float2 Cpos[2];
+	double beta[n_bead];
 
 } PARA;
 
@@ -89,10 +106,10 @@ typedef struct{
         float lxby2, lyby2;
         float dt, dtby2m, dtby2;
 	float mass, moI;
-	double B1, beta;
+	double B1, beta, beta2;
 	float epsi, Vgap2;
 	float Arcut, Arverl2;
-	int ranSEED;
+	int ranSEED, beta1count;
 
 } SYS;
 
@@ -108,6 +125,7 @@ double Ptheta[n_bead];
 double Pav[n_bead];
 float2 PVrr[n_bead];
 int PNverl[n_bead];
+
 float2 FPrr[n_fluid];
 double2 FPvv[n_fluid];
 double2 FGmom[n_gfluid];
@@ -117,8 +135,9 @@ double2 cell_vv[n_cell];
 int cell_nof[n_cell];
 
 int niter, nskip, step, init_seed;
+float pp_frac;
 char name1_str[100],name2_str[100],name3_str[100];
-double peclet, beta;
+double peclet, beta, beta2;
 float2 Pov;
 
 double gasdev(void);
@@ -127,10 +146,10 @@ void init(void);
 void fluid_init(void);
 
 
-__global__ void rnd_init( const unsigned int Cpcount, SYS S, curandState* fgseed) {
+__global__ void rnd_init( const unsigned int count, SYS S, curandState* fgseed) {
 
 int i = blockIdx.x * blockDim.x + threadIdx.x;
-if (i >= Cpcount) { return;}
+if (i >= count) { return;}
 
 curand_init(S.ranSEED, i, 0, &fgseed[i]); //    Initialize CURAND
 
@@ -558,7 +577,8 @@ for (int j=0;j<pcount;j++) {
 		tag.y = dd.y/radiusA;
 		double cosA = ovv.x*tag.x + ovv.y*tag.y;
 		double sinA = ovv.x*tag.y - ovv.y*tag.x;
-		double u_sq = S.B1*sinA*(1+S.beta*cosA);
+		// double u_sq = S.B1*sinA*(1+S.beta*cosA);
+		double u_sq = S.B1*sinA*(1+Pa[0].beta[j]*cosA);
 
 		double2 vL;
 		vL.x = -u_sq*tag.y;
@@ -741,7 +761,7 @@ tag.x = tmppos.x/sqrt(dd2);
 tag.y = tmppos.y/sqrt(dd2);
 double cosA = ovv.x*tag.x + ovv.y*tag.y;
 double sinA = ovv.x*tag.y - ovv.y*tag.x;
-double u_sq = S.B1*sinA*(1+S.beta*cosA);
+double u_sq = S.B1*sinA*(1+Pa[0].beta[ic]*cosA);
 
 double2 vL;
 vL.x = -u_sq*tag.y;
@@ -1108,36 +1128,43 @@ static void chdir_to_exe_dir(void)
 
 int main (int argc, char*argv[]) {
 
-const char *cli_run_id = NULL;   // run id given on the command line (optional 6th arg)
+const char *cli_run_id = NULL;   // run id given on the command line (optional 8th arg)
 
-if (argc == 6 || argc == 7) {
+if (argc == 8 || argc == 9) {
 	peclet    = atof(argv[1]);
 	beta      = atof(argv[2]);
-	niter     = atoi(argv[3]);
-	nskip     = atoi(argv[4]);
-	init_seed = atoi(argv[5]);
-	if (argc == 7) cli_run_id = argv[6];
+	beta2      = atof(argv[3]);
+	niter     = atoi(argv[4]);
+	nskip     = atoi(argv[5]);
+	init_seed = atoi(argv[6]);
+	pp_frac = atof(argv[7]);
+	if (argc == 9) cli_run_id = argv[8];
 } else if (argc == 1 || argc == 2) {
 	const char *path = (argc == 2) ? argv[1] : "INPUT.txt";
 	FILE *inputFile = fopen(path, "r");
 	if (inputFile == NULL) {
 		printf("Unable to open input file %s\n", path);
-		printf("FORMAT\npeclet\nbeta\nniter\nnskip\ninit_seed\n\n");
+		printf("FORMAT\npeclet\nbeta1\nbeta2\nniter\nnskip\ninit_seed\npp_frac\n\n");
 		exit(-1);
 	}
-	if (fscanf(inputFile, "%lf %lf %d %d %d",
-	           &peclet, &beta, &niter, &nskip, &init_seed) != 5) {
+	if (fscanf(inputFile, "%lf %lf %lf %d %d %d %f",
+	           &peclet, &beta, &beta2, &niter, &nskip, &init_seed, &pp_frac) != 7) {
 		printf("Malformed input file %s\n", path);
-		printf("FORMAT\npeclet\nbeta\nniter\nnskip\ninit_seed\n\n");
+		printf("FORMAT\npeclet\nbeta1\nbeta2\nniter\nnskip\ninit_seed\npp_frac\n\n");
 		fclose(inputFile);
-		exit(-1);
+		exit(-3);
 	}
 	fclose(inputFile);
 } else {
-	printf("\nRUN THIS WAY:\n\n\\./executable peclet beta niter nskip init_seed [run_id]\n\nOR\n./executable <inputfilepath (default=INPUT.txt)>\nFORMAT:\npeclet\nbeta\nniter\nnskip\ninit_seed\n\n");
-	exit(-1);
+	printf("\nRUN THIS WAY:\n\n\\./executable peclet beta1 beta2 niter nskip init_seed pp_frac [run_id]\n\nOR\n./executable <inputfilepath (default=INPUT.txt)>\nFORMAT:\npeclet\nbeta1\nbeta2\nniter\nnskip\ninit_seed\npp_frac\n\n");
+	exit(-4);
+}
+if (pp_frac < 0 || pp_frac > 1){
+	printf("pp_frac is a ratio, must be between [0, 1]\n");
+	exit(-2);
 }
 S.beta = beta;
+S.beta2 = beta2;
 
 unsigned int pcount = n_bead;
 unsigned int Frcount = n_rfluid;
@@ -1186,240 +1213,135 @@ snprintf(name3_str, sizeof name3_str, "last_snap/last_snap_%s.dat", run_id);
 // Initialize Data
 set_all();
 
-// Error code to check return values for CUDA calls
-cudaError_t err = cudaSuccess;
-
 // Create memory buffer
 float2 *Prr_gpu = NULL;
-err = cudaMalloc(&Prr_gpu, n_bead * sizeof(float2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Prr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Prr_gpu, n_bead * sizeof(float2));
+cudaCheckErrors("Failed to allocate device vector Prr_gpu");
 
 float2 *PVrr_gpu = NULL;
-err = cudaMalloc(&PVrr_gpu, n_bead * sizeof(float2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector PVrr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&PVrr_gpu, n_bead * sizeof(float2));
+cudaCheckErrors("Failed to allocate device vector PVrr_gpu");
 
 double2 *Pvv_gpu = NULL;
-err = cudaMalloc(&Pvv_gpu, n_bead * sizeof(double2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Pvv_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Pvv_gpu, n_bead * sizeof(double2));
+cudaCheckErrors("Failed to allocate device vector Pvv_gpu");
 
 double2 *Pff_gpu = NULL;
-err = cudaMalloc(&Pff_gpu, n_bead * sizeof(double2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Pff_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Pff_gpu, n_bead * sizeof(double2));
+cudaCheckErrors("Failed to allocate device vector Pff_gpu");
 
 double *Ptt_gpu = NULL;
-err = cudaMalloc(&Ptt_gpu, n_bead * sizeof(double));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Ptt_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Ptt_gpu, n_bead * sizeof(double));
+cudaCheckErrors("Failed to allocate device vector Ptt_gpu");
 
 double *Ptheta_gpu = NULL;
-err = cudaMalloc(&Ptheta_gpu, n_bead * sizeof(double));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Ptheta_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Ptheta_gpu, n_bead * sizeof(double));
+cudaCheckErrors("Failed to allocate device vector Ptheta_gpu");
 
 double *Pav_gpu = NULL;
-err = cudaMalloc(&Pav_gpu, n_bead * sizeof(double));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Pav_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Pav_gpu, n_bead * sizeof(double));
+cudaCheckErrors("Failed to allocate device vector Pav_gpu");
 
 unsigned int *PNverl_gpu = NULL;
-err = cudaMalloc(&PNverl_gpu, n_bead * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector PNverl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&PNverl_gpu, n_bead * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector PNverl_gpu");
 
 PART *Pverl_gpu = NULL;
-err = cudaMalloc(&Pverl_gpu, n_bead * sizeof(PART));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector Pverl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&Pverl_gpu, n_bead * sizeof(PART));
+cudaCheckErrors("Failed to allocate device vector Pverl_gpu");
 
 unsigned short *vflag;
-err = cudaMallocManaged(&vflag, 1 * sizeof(unsigned short));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate unified memory vflag (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMallocManaged(&vflag, 1 * sizeof(unsigned short));
+cudaCheckErrors("Failed to allocate unified memory vflag");
 
 float2 *FPrr_gpu = NULL;
-err = cudaMalloc(&FPrr_gpu, n_fluid * sizeof(float2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FPrr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FPrr_gpu, n_fluid * sizeof(float2));
+cudaCheckErrors("Failed to allocate device vector FPrr_gpu");
 
 double2 *FPvv_gpu = NULL;
-err = cudaMalloc(&FPvv_gpu, n_fluid * sizeof(double2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FPvv_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FPvv_gpu, n_fluid * sizeof(double2));
+cudaCheckErrors("Failed to allocate device vector FPvv_gpu");
 
 double2 *FPmom_gpu = NULL;
-err = cudaMalloc(&FPmom_gpu, n_rfluid * sizeof(double2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FPmom_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FPmom_gpu, n_rfluid * sizeof(double2));
+cudaCheckErrors("Failed to allocate device vector FPmom_gpu");
 
 double *FPmomR_gpu = NULL;
-err = cudaMalloc(&FPmomR_gpu, n_rfluid * sizeof(double));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FPmomR_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FPmomR_gpu, n_rfluid * sizeof(double));
+cudaCheckErrors("Failed to allocate device vector FPmomR_gpu");
 
 double2 *FGmom_gpu = NULL;
-err = cudaMalloc(&FGmom_gpu, n_gfluid * sizeof(double2));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FGmom_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FGmom_gpu, n_gfluid * sizeof(double2));
+cudaCheckErrors("Failed to allocate device vector FGmom_gpu");
 
 double *FGmomR_gpu = NULL;
-err = cudaMalloc(&FGmomR_gpu, n_gfluid * sizeof(double));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector FGmomR_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&FGmomR_gpu, n_gfluid * sizeof(double));
+cudaCheckErrors("Failed to allocate device vector FGmomR_gpu");
 
 PARA *pa_gpu = NULL;
-err = cudaMalloc(&pa_gpu, 1 * sizeof(PARA));
-if (err != cudaSuccess) {
-        fprintf(stderr, "Failed to allocate device vector pa_gpu (error code %s)!\n", cudaGetErrorString(err));
-        exit(EXIT_FAILURE);
-}
+cudaMalloc(&pa_gpu, 1 * sizeof(PARA));
+cudaCheckErrors("Failed to allocate device vector pa_gpu");
 
 unsigned int *GridParticleHash_gpu = NULL;
-err = cudaMalloc(&GridParticleHash_gpu, n_fluid * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector GridParticleHash_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&GridParticleHash_gpu, n_fluid * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector GridParticleHash_gpu");
 
 unsigned int *GridParticleIndex_gpu = NULL;
-err = cudaMalloc(&GridParticleIndex_gpu, n_fluid * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector GridParticleIndex_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&GridParticleIndex_gpu, n_fluid * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector GridParticleIndex_gpu");
 
 unsigned int *cellStart_gpu = NULL;
-err = cudaMalloc(&cellStart_gpu, n_cell * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector cellStart_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&cellStart_gpu, n_cell * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector cellStart_gpu");
 
 unsigned int *cellEnd_gpu = NULL;
-err = cudaMalloc(&cellEnd_gpu, n_cell * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector cellEnd_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&cellEnd_gpu, n_cell * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector cellEnd_gpu");
 
 unsigned int *CollParticleHash_gpu = NULL;
-err = cudaMalloc(&CollParticleHash_gpu, n_rfluid * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector CollParticleHash_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&CollParticleHash_gpu, n_rfluid * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector CollParticleHash_gpu");
 
 unsigned int *CollParticleIndex_gpu = NULL;
-err = cudaMalloc(&CollParticleIndex_gpu, n_rfluid * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector CollParticleIndex_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&CollParticleIndex_gpu, n_rfluid * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector CollParticleIndex_gpu");
 
 unsigned int *cellStartColl_gpu = NULL;
-err = cudaMalloc(&cellStartColl_gpu, (n_bead+1) * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector cellStartColl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&cellStartColl_gpu, (n_bead+1) * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector cellStartColl_gpu");
 
 unsigned int *cellEndColl_gpu = NULL;
-err = cudaMalloc(&cellEndColl_gpu, (n_bead+1) * sizeof(unsigned int));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector cellEndColl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&cellEndColl_gpu, (n_bead+1) * sizeof(unsigned int));
+cudaCheckErrors("Failed to allocate device vector cellEndColl_gpu");
 
 curandState *fgs_gpu;
-err = cudaMalloc(&fgs_gpu, n_cell * sizeof(curandState));
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to allocate device vector fgs_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMalloc(&fgs_gpu, my_max(n_gfluid, n_cell) * sizeof(curandState));
+cudaCheckErrors("Failed to allocate device vector fgs_gpu");
 
 /* Transfer data to memory buffer */
-err = cudaMemcpy(Prr_gpu, Prr, n_bead * sizeof(float2),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector Prr_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(Prr_gpu, Prr, n_bead * sizeof(float2),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector Prr_gpu from host to device");
 
-err = cudaMemcpy(Pvv_gpu, Pvv, n_bead * sizeof(double2),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector Pvv_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(Pvv_gpu, Pvv, n_bead * sizeof(double2),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector Pvv_gpu from host to device");
 
-err = cudaMemcpy(Ptt_gpu, Ptt, n_bead * sizeof(double),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector Ptt_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(Ptt_gpu, Ptt, n_bead * sizeof(double),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector Ptt_gpu from host to device");
 
-err = cudaMemcpy(Ptheta_gpu, Ptheta, n_bead * sizeof(double),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector Ptheta_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(Ptheta_gpu, Ptheta, n_bead * sizeof(double),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector Ptheta_gpu from host to device");
 
-err = cudaMemcpy(Pav_gpu, Pav, n_bead * sizeof(double),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector Pav_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(Pav_gpu, Pav, n_bead * sizeof(double),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector Pav_gpu from host to device");
 
-err = cudaMemcpy(FPrr_gpu, FPrr, n_fluid * sizeof(float2),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector FPrr_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(FPrr_gpu, FPrr, n_fluid * sizeof(float2),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector FPrr_gpu from host to device");
 
-err = cudaMemcpy(FPvv_gpu, FPvv, n_fluid * sizeof(double2),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to copy vector FPvv_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaMemcpy(FPvv_gpu, FPvv, n_fluid * sizeof(double2),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector FPvv_gpu from host to device");
 
-err = cudaMemcpy(pa_gpu, Pa, 1 * sizeof(PARA),cudaMemcpyHostToDevice);
-if (err != cudaSuccess) {
-        fprintf(stderr, "Failed to copy vector pa_gpu from host to device (error code %s)!\n", cudaGetErrorString(err));
-        exit(EXIT_FAILURE);
-}
+cudaMemcpy(pa_gpu, Pa, 1 * sizeof(PARA),cudaMemcpyHostToDevice);
+cudaCheckErrors("Failed to copy vector pa_gpu from host to device");
 
 	
 /* Set kernel work size */
@@ -1470,9 +1392,11 @@ LOG_S("last_snap",    name3_str);
 LOG_SEC("inputs");
 LOG_D("peclet",       peclet);
 LOG_D("beta",         beta);
+LOG_D("beta2",         beta2);
 LOG_I("niter",        niter);
 LOG_I("nskip",        nskip);
 LOG_I("init_seed",    init_seed);
+LOG_D("pp_frac",    pp_frac);
 
 LOG_SEC("box / cells");
 LOG_D("LLx",          LLx);
@@ -1509,6 +1433,9 @@ LOG_D("rshiftA",      rshiftA);
 LOG_D("mass",         S.mass);
 LOG_D("moI",          S.moI);
 LOG_D("B1",           S.B1);
+LOG_D("beta1",        S.beta);
+LOG_D("beta2",        S.beta2);
+LOG_I("beta1 count",  S.beta1count);
 
 LOG_SEC("interactions");
 LOG_D("Wrcut",        Wrcut);
@@ -1535,10 +1462,12 @@ for (i=0; i<n_cell; i++) {
 
 
 //GPU INITIALIZATION//
-rnd_init<<<CblocksPerGrid, threadsPerBlock>>>(Cpcount,S,fgs_gpu);
+rnd_init<<<my_max(CblocksPerGrid, FgblocksPerGrid), threadsPerBlock>>>(my_max(Cpcount, Fgcount),S,fgs_gpu);
 
-checkCudaErrors(cudaMemset(FGmom_gpu, 0, n_gfluid * sizeof(double2)));
-checkCudaErrors(cudaMemset(FGmomR_gpu, 0, n_gfluid * sizeof(double)));
+cudaMemset(FGmom_gpu, 0, n_gfluid * sizeof(double2));
+cudaCheckErrors("Failed to memset FGmom_gpu");
+cudaMemset(FGmomR_gpu, 0, n_gfluid * sizeof(double));
+cudaCheckErrors("Failed to memset FGmomR_gpu");
 
 MDcell_list<<<blocksPerGrid, threadsPerBlock>>>(Prr_gpu,PVrr_gpu,PNverl_gpu,Pverl_gpu,pa_gpu,pcount,S);
 vflag[0] = 0;
@@ -1578,7 +1507,7 @@ cudaDeviceSynchronize();
 			ovec.y = sin(Ptheta[i]);
 
 //			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),1,Prr[i].x,Prr[i].y,ovec.x,ovec.y);
-			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),1,Pa[0].msdp[i].x,Pa[0].msdp[i].y,ovec.x,ovec.y);
+			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),Pa[0].beta[i] == S.beta ? 1: 2,Pa[0].msdp[i].x,Pa[0].msdp[i].y,ovec.x,ovec.y);
 		}
 		fflush(fname1);
 
@@ -1614,7 +1543,8 @@ for (step=0; step < niter; step++) {
 			thrust::device_ptr<uint>(CollParticleHash_gpu + Frcount),
 			thrust::device_ptr<uint>(CollParticleIndex_gpu));
 
-	checkCudaErrors(cudaMemset(cellStartColl_gpu, 0xffffffff, (n_bead+1)*sizeof(unsigned int)));	// set all cells to empty
+	cudaMemset(cellStartColl_gpu, 0xffffffff, (n_bead+1)*sizeof(unsigned int));	// set all cells to empty
+	cudaCheckErrors("Failed to memset cellStartColl_gpu");
 	reorderDataColloid<<<FrblocksPerGrid, threadsPerBlock, smemSize>>>(CollParticleHash_gpu,CollParticleIndex_gpu,cellStartColl_gpu,cellEndColl_gpu,Frcount);
 	cudaDeviceSynchronize();
 
@@ -1626,7 +1556,8 @@ for (step=0; step < niter; step++) {
 			thrust::device_ptr<uint>(GridParticleHash_gpu + Fpcount),
 			thrust::device_ptr<uint>(GridParticleIndex_gpu));
 
-	checkCudaErrors(cudaMemset(cellStart_gpu, 0xffffffff, n_cell*sizeof(unsigned int)));		// set all cells to empty
+	cudaMemset(cellStart_gpu, 0xffffffff, n_cell*sizeof(unsigned int));		// set all cells to empty
+	cudaCheckErrors("Failed to memset cellStart_gpu");
 	reorderDataAndFindCellStartD<<<FblocksPerGrid, threadsPerBlock, smemSize>>>(GridParticleHash_gpu,GridParticleIndex_gpu,cellStart_gpu,cellEnd_gpu,Fpcount);
 	cudaDeviceSynchronize();
 
@@ -1688,7 +1619,7 @@ for (step=0; step < niter; step++) {
 			ovec.y = sin(Ptheta[i]);
 
 //			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),1,Prr[i].x,Prr[i].y,ovec.x,ovec.y);
-			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),1,Pa[0].msdp[i].x,Pa[0].msdp[i].y,ovec.x,ovec.y);
+			fprintf(fname1,"%d %d %f %f 0.5 %f %f 0\n",(i+1),Pa[0].beta[i] == S.beta ? 1: 2,Pa[0].msdp[i].x,Pa[0].msdp[i].y,ovec.x,ovec.y);
 		}
 		fflush(fname1);
 
@@ -1721,169 +1652,87 @@ for (i=0;i<n_fluid;i++) {
 fclose(fname3);
 fclose(fname4);
 
-err = cudaGetLastError();
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to launch kernel (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaCheckErrors("Failed to launch kernel");
 
 
 /* Finalization */
-err = cudaFree(Prr_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Prr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Prr_gpu);
+cudaCheckErrors("Failed to free device vector Prr_gpu");
 
-err = cudaFree(PVrr_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector PVrr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(PVrr_gpu);
+cudaCheckErrors("Failed to free device vector PVrr_gpu");
 
-err = cudaFree(Pvv_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Pvv_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Pvv_gpu);
+cudaCheckErrors("Failed to free device vector Pvv_gpu");
 
-err = cudaFree(Pff_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Pff_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Pff_gpu);
+cudaCheckErrors("Failed to free device vector Pff_gpu");
 
-err = cudaFree(Ptt_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Ptt_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Ptt_gpu);
+cudaCheckErrors("Failed to free device vector Ptt_gpu");
 
-err = cudaFree(Ptheta_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Ptheta_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Ptheta_gpu);
+cudaCheckErrors("Failed to free device vector Ptheta_gpu");
 
-err = cudaFree(Pav_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Pav_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Pav_gpu);
+cudaCheckErrors("Failed to free device vector Pav_gpu");
 
-err = cudaFree(PNverl_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector PNverl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(PNverl_gpu);
+cudaCheckErrors("Failed to free device vector PNverl_gpu");
 
-err = cudaFree(Pverl_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector Pverl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(Pverl_gpu);
+cudaCheckErrors("Failed to free device vector Pverl_gpu");
 
-err = cudaFree(vflag);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free unified memory vflag (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(vflag);
+cudaCheckErrors("Failed to free unified memory vflag");
 	
-err = cudaFree(FPrr_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FPrr_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FPrr_gpu);
+cudaCheckErrors("Failed to free device vector FPrr_gpu");
 
-err = cudaFree(FPvv_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FPvv_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FPvv_gpu);
+cudaCheckErrors("Failed to free device vector FPvv_gpu");
 
-err = cudaFree(FPmom_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FPmom_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FPmom_gpu);
+cudaCheckErrors("Failed to free device vector FPmom_gpu");
 
-err = cudaFree(FPmomR_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FPmomR_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FPmomR_gpu);
+cudaCheckErrors("Failed to free device vector FPmomR_gpu");
 
-err = cudaFree(FGmom_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FGmom_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FGmom_gpu);
+cudaCheckErrors("Failed to free device vector FGmom_gpu");
 
-err = cudaFree(FGmomR_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector FGmomR_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(FGmomR_gpu);
+cudaCheckErrors("Failed to free device vector FGmomR_gpu");
 
-err = cudaFree(pa_gpu);
-if (err != cudaSuccess) {
-        fprintf(stderr, "Failed to free device vector pa_gpu (error code %s)!\n", cudaGetErrorString(err));
-        exit(EXIT_FAILURE);
-}
+cudaFree(pa_gpu);
+cudaCheckErrors("Failed to free device vector pa_gpu");
 
-err = cudaFree(GridParticleHash_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector GridParticleHash_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(GridParticleHash_gpu);
+cudaCheckErrors("Failed to free device vector GridParticleHash_gpu");
 
-err = cudaFree(GridParticleIndex_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector GridParticleIndex_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(GridParticleIndex_gpu);
+cudaCheckErrors("Failed to free device vector GridParticleIndex_gpu");
 
-err = cudaFree(cellStart_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector cellStart_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(cellStart_gpu);
+cudaCheckErrors("Failed to free device vector cellStart_gpu");
 
-err = cudaFree(cellEnd_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector cellEnd_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(cellEnd_gpu);
+cudaCheckErrors("Failed to free device vector cellEnd_gpu");
 
-err = cudaFree(CollParticleHash_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector CollParticleHash_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(CollParticleHash_gpu);
+cudaCheckErrors("Failed to free device vector CollParticleHash_gpu");
 
-err = cudaFree(CollParticleIndex_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector CollParticleIndex_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(CollParticleIndex_gpu);
+cudaCheckErrors("Failed to free device vector CollParticleIndex_gpu");
 
-err = cudaFree(cellStartColl_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector cellStartColl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(cellStartColl_gpu);
+cudaCheckErrors("Failed to free device vector cellStartColl_gpu");
 
-err = cudaFree(cellEndColl_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector cellEndColl_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(cellEndColl_gpu);
+cudaCheckErrors("Failed to free device vector cellEndColl_gpu");
 
-err = cudaFree(fgs_gpu);
-if (err != cudaSuccess) {
-	fprintf(stderr, "Failed to free device vector fgs_gpu (error code %s)!\n", cudaGetErrorString(err));
-	exit(EXIT_FAILURE);
-}
+cudaFree(fgs_gpu);
+cudaCheckErrors("Failed to free device vector fgs_gpu");
 
 	
 
@@ -1916,7 +1765,7 @@ S.dtby2m = S.dtby2/S.mass;
 double trans_D = 0.00116;
 S.B1 = 2.0*peclet*trans_D/sigmaA;
 
-printf("B1, beta, Peclet: %2.15lf %2.1lf %2.1lf\n",S.B1,S.beta,peclet);
+printf("B1, beta1, beta2, frac, Peclet: %2.15lf %2.1lf %2.1lf %2.1lf %2.1lf\n",S.B1,S.beta,beta2,pp_frac,peclet);
 
 
 S.epsi = 48.0*1.0;
@@ -1956,11 +1805,29 @@ double scale_kBT=sqrt(kBT/S.mass);
 double rtx, rty;
 double dx, dy, dd;
 
-////POSITION////
+// POSITION
 
 i = 0;
 Prr[i].x = S.lxby2;
 Prr[i].y = S.lyby2;
+
+std::mt19937 gen(init_seed);
+std::uniform_real_distribution<double> rand_dist(0.0, 1.0);
+
+// Type 1 count
+
+S.beta1count = round(pp_frac * n_bead);
+int b1c_now = 0;
+
+for (int i = 0; i < n_bead; i++) {
+	if (rand_dist(gen) < ((float) S.beta1count - b1c_now)/(n_bead - i)) {
+		Pa[0].beta[i] = S.beta;
+		b1c_now++;
+	} else {
+		Pa[0].beta[i] = S.beta2;
+	}
+}
+
 
 for (i=1;i<n_bead;i++) {
 
