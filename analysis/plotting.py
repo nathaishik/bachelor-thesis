@@ -105,7 +105,7 @@ passive = len(items) > 0 and items[-1] == "passive"
 if passive:
     items.pop()
 
-n_extra = 2 if passive else 0
+n_extra = 1 if passive else 0
 n_active2 = len(items) - n_extra
 if n_active2 < 0 or n_active2 % 2 != 0:
     notify(f"Bad argument count: got {len(items)} items (passive={passive}). "

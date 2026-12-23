@@ -74,14 +74,14 @@ if not sim_list and not args.passive:
     exit(1)
 notify(f"{len(beta_pairs)} beta pairs x {len(args.pp_frac)} pp_frac = {len(sim_list)} simulations")
 
-NS = len(sim_list) + (2 if args.passive else 0)
+NS = len(sim_list) + (1 if args.passive else 0)
 run_id_list = [short_id("XXXXXX") for _ in range(NS)]
 job_id_list = []
 
 
 def submit(run_id, pe, b1, b2, f):
     """Submit one simulation: <binary> PE BETA1 BETA2 NITER NSKIP SEED PP_FRAC RUN_ID."""
-    comp = sbatch(f"--output={JOBS_DIR}/job_{run_id}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id}",
+    comp = sbatch(f"--output={JOBS_DIR}/job_simu_{run_id}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id}",
                   SIMULJOB, f"./{SOURCEFILE}.out", f"{pe:g}", f"{b1:g}", f"{b2:g}", str(args.niter),
                   str(args.nskip), str(args.seed), f"{f:g}", run_id)
     job_id_list.append(comp.stdout.split()[0].split(";")[0])
@@ -97,8 +97,7 @@ for run_id, (b1, b2, f) in zip(run_id_list, sim_list):
 notify("Submitted simulations for all beta pairs and pp_frac values")
 
 if args.passive:
-    # Pe = 0: all swimmers are one species (pp_frac 1), puller (beta 1) then pusher (beta -1)
-    submit(run_id_list[-2], 0, 1, 1, 1)
+    # Pe = 0: all swimmers are one species
     submit(run_id_list[-1], 0, -1, -1, 1)
     notify("Submitted simulations for passive")
 

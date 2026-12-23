@@ -323,3 +323,6 @@ profile_output/*
 !profile/.gitkeep
 !profile_output/.gitkeep
 *.zip
+
+
+*.nfs*
