@@ -63,7 +63,7 @@ betas = args.betas
 NS = len(betas)
 
 if args.passive:
-    NS += 2
+    NS += 1
 
 for i in range(NS):
     run_id_list.append(short_id("XXXXXX"))
@@ -79,10 +79,9 @@ for i in range(len(betas)):
 notify("Submitted simulations for all betas")
 
 if args.passive:
-    comp_pull = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[-2]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-2]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-2])
-    comp_push = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[-1]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "-1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1])
-    job_id_list.append(str(comp_pull.stdout.split()[0]))
-    job_id_list.append(str(comp_push.stdout.split()[0]))
+    # Pe = 0 reference run, beta 1 (beta does not matter without activity)
+    comp_passive = sbatch(f"--output={JOBS_DIR}/job_{run_id_list[-1]}.out", "--parsable", f"--job-name=SIMULATIONJOB{run_id_list[-1]}", SIMULJOB, f"./{SOURCEFILE}.out", "0", "1", str(args.niter), str(args.nskip), str(args.seed), run_id_list[-1])
+    job_id_list.append(str(comp_passive.stdout.split()[0]))
     notify("Submitted simulations for passive")
 
 AFTEROK = ":".join(id for id in job_id_list)

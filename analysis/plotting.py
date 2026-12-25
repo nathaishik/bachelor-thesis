@@ -1,7 +1,7 @@
 """FFT version of analysis_slurm.py: same arguments, same plots, but reads each trajectory once
 (traj.read_lammpstrj) and computes MSD / OC with FFT correlations (O(T log T)).
 
-Usage: python analysis/plotting.py [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PULLER_ID PUSHER_ID passive]
+Usage: python analysis/plotting.py [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PASSIVE_ID passive]
 LABEL is a beta (single-species runs, e.g. rigid_body) or BETA1,BETA2,PP_FRAC (two-species runs, e.g. multi).
 Input:  SIMDIR/movies/movie_<RUNID>.lammpstrj, SIMDIR/flow/flow_data_<RUNID>.dat (flow page, if present)
 Output: SIMDIR/graphs/<start time>_fft.pdf, pages:
@@ -64,8 +64,26 @@ def run_colors(n):
     return list(plt.get_cmap("turbo")(np.linspace(0.05, 0.95, n)))
 
 
-def legend_label(label):
-    return rf"$\beta$ = {label}" if label not in ("puller", "pusher") else f"passive {label}"
+def run_text(label, nums, t=None, tex=True, partner=False):
+    """Legend (tex) or log / table (plain) text of a run, or of species t of a two-species run.
+
+    all swimmers: 'β1=4, β2=-4, f=0.25'; type t: 'β1=4, f=0.25' (f is always the type-1 fraction),
+    with the other species' beta appended when partner is set (several beta pairs share a page).
+    """
+    B = (lambda i: rf"$\beta_{i}$") if tex else (lambda i: f"β{i}")
+    if nums is None:
+        if label == "passive":
+            return label
+        return (r"$\beta$" if tex else "β") + f"={label}"
+    b1, b2, f = nums
+    fpart = "" if f is None else f", f={f:g}"
+    if t is None:
+        return f"{B(1)}={b1:g}, {B(2)}={b2:g}{fpart}"
+    other = 2 if t == 1 else 1
+    text = f"{B(t)}={(b1 if t == 1 else b2):g}{fpart}"
+    if partner:
+        text += f" ({B(other)}={(b2 if t == 1 else b1):g})"
+    return text
 
 
 def thin(n, npts=3000):
@@ -119,8 +137,10 @@ class MsdOcFig:
             self.ocplot.set_xlabel("Time"); self.ocplot.set_ylabel("OC")
             self.ocfit.set_xlabel("Time"); self.ocfit.set_ylabel("OC (fit region)")
 
-    def plot(self, label, color, tau, pos, u, filename=""):
-        """MSD and OC curves + fits of one run (or one species of it). Returns D (2D) or None."""
+    def plot(self, label, color, tau, pos, u, filename="", text=None):
+        """MSD and OC curves + fits of one run (or one species of it). Returns D (2D) or None.
+        label goes in the legends, text (default: label) in the tau_C table and the log."""
+        text = label if text is None else text
         D = None
         msdplot, msdfit, ocplot, ocfit = self.msdplot, self.msdfit, self.ocplot, self.ocfit
         if msdplot is not None and msdfit is not None:
@@ -141,19 +161,19 @@ class MsdOcFig:
                 msdfit.loglog(tau_d, np.exp(c_d) * tau_d**m_d, color=color, ls="-")
                 msdfit.loglog(tau_b_ext, np.exp(c_b) * tau_b_ext**m_b, color=color, ls=":")
                 msdfit.loglog(tau_d_ext, np.exp(c_d) * tau_d_ext**m_d, color=color, ls=":")
-                self.tau_c_rows.append((label, tau_c))
+                self.tau_c_rows.append((text, tau_c))
                 # D from MSD = 4 D tau over the diffusive window [tau_C, end of the late fit]
                 late = (tau >= tau_c) & (tau <= np.exp(ln_end)) & (tau > 0)
                 if late.any():
                     D = float(np.mean(msd[late] / (4 * tau[late])))
-                notify(f"{label}: MSD slopes {m_b:.3f} / {m_d:.3f}, tau_C = {tau_c:.3g}"
+                notify(f"{text}: MSD slopes {m_b:.3f} / {m_d:.3f}, tau_C = {tau_c:.3g}"
                        + (f", D = {D:.4g}" if D is not None else ""))
             except ValueError as e:
                 msdfit.loglog(tau[pi], msd[pi], color=color, alpha=0.2,
                                    label=f"{label}: no crossover")
-                notify(f"{label}: MSD fit skipped (no D): {e}")
+                notify(f"{text}: MSD fit skipped (no D): {e}")
             except Exception:
-                err(f"MSD fit failed for {label}:\n{traceback.format_exc()}")
+                err(f"MSD fit failed for {text}:\n{traceback.format_exc()}")
 
         if ocplot is not None and ocfit is not None:
             assert u is not None, f"{filename} has no mux/muy columns"
@@ -167,21 +187,20 @@ class MsdOcFig:
                 t_fit = tau[thin(stopidx)]
                 ocfit.plot(t_fit, np.exp(-(t_fit / tau_r) ** kww_beta), "--", color=color,
                                 label=rf"{label}: $\beta_{{KWW}}$={kww_beta:.3f}, $\tau_r$={tau_r:.3g}")
-                notify(f"{label}: OC beta_KWW = {kww_beta:.4f}, tau_r = {tau_r:.4g}")
+                notify(f"{text}: OC beta_KWW = {kww_beta:.4f}, tau_r = {tau_r:.4g}")
             except Exception:
-                err(f"OC fit failed for {label}:\n{traceback.format_exc()}")
+                err(f"OC fit failed for {text}:\n{traceback.format_exc()}")
         return D
 
     def finish(self):
         for ax in (self.msdplot, self.msdfit, self.ocplot, self.ocfit):
             if ax is not None:
-                ax.grid(True)
                 ax.minorticks_on()
                 if ax.get_legend_handles_labels()[1]:
                     ax.legend(loc="upper left" if ax is self.msdfit else "best")
         if self.msdfit is not None and self.tau_c_rows:
             w = max(6, *(len(b) for b, _ in self.tau_c_rows))
-            table = "\n".join([rf"{'β':>{w}}  {'τ_C':>9}"] +
+            table = "\n".join([rf"{'run':>{w}}  {'τ_C':>9}"] +
                               [f"{b:>{w}}  {tc:>9.3g}" for b, tc in self.tau_c_rows])
             self.msdfit.text(0.98, 0.02, table, transform=self.msdfit.transAxes, ha="right", va="bottom",
                              family="monospace", fontsize="small",
@@ -195,33 +214,34 @@ def rdf_page(title, rows, ylabel="g(r)"):
     f, ax = plt.subplots(figsize=(7, 5))
     f.suptitle(title)
     for label, color, r, g in rows:
-        ax.plot(r, g, color=color, label=legend_label(label))
+        ax.plot(r, g, color=color, label=label)
     ax.axhline(1, color="k", lw=0.8, ls="--")
     ax.set_xlabel("r"); ax.set_ylabel(ylabel)
-    ax.grid(True); ax.minorticks_on(); ax.legend(loc="best")
+    ax.minorticks_on(); ax.legend(loc="best")
     return f
 
 
-def try_rdf(rows, label, color, what, *a, **kw):
+def try_rdf(rows, label, text, color, what, *a, **kw):
+    """g(r) of one run into rows, with label for the legend and text for the log."""
     try:
         t0 = time.time()
         r, g = rdf_fft(*a, **kw)
         rows.append((label, color, r, g))
         notify(f"  {what} (FFT) in {time.time() - t0:.1f} s")
     except Exception:
-        err(f"{what} failed for {label}:\n{traceback.format_exc()}")
+        err(f"{what} failed for {text}:\n{traceback.format_exc()}")
 
 
 # * ========== PARSING ARGS ================
 parser = argparse.ArgumentParser(
     description="Graph Plotter (FFT)",
-    usage="%(prog)s [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PULLER_ID PUSHER_ID passive]",
+    usage="%(prog)s [--dir SIMDIR] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR] -- LABEL... RUNID... [PASSIVE_ID passive]",
 )
 parser.add_argument("--dir", default=".",
                     help="simulation folder: reads SIMDIR/movies, writes SIMDIR/graphs (default: cwd)")
 parser.add_argument("items", nargs="*",
                     help="labels (BETA or BETA1,BETA2,PP_FRAC), then one run ID per label; if the last item is 'passive', "
-                         "two extra run IDs (puller, then pusher) follow the beta run IDs")
+                         "one passive (Pe = 0) run ID follows the beta run IDs")
 parser.add_argument("--msd", action=argparse.BooleanOptionalAction, default=True)
 parser.add_argument("--oc", action=argparse.BooleanOptionalAction, default=True)
 parser.add_argument("--flow", action=argparse.BooleanOptionalAction, default=True,
@@ -248,7 +268,7 @@ n_extra = 1 if passive else 0
 n_active2 = len(items) - n_extra
 if n_active2 < 0 or n_active2 % 2 != 0:
     notify(f"Bad argument count: got {len(items)} items (passive={passive}). "
-           f"Expected 2*N{' + 2' if passive else ''}.")
+           f"Expected 2*N{' + 1' if passive else ''}.")
     exit(4)
 
 n_betas = n_active2 // 2
@@ -262,9 +282,11 @@ run_id_list = items[n_betas:2 * n_betas]
 # each run: (label, run ID, (beta1, beta2, pp_frac) for two-species runs else None)
 runs = [(label, run_id, nums) for (label, nums), run_id in zip(parsed, run_id_list)]
 if passive:
-    puller_id, pusher_id = items[2 * n_betas:]
-    runs += [("puller", puller_id, None), ("pusher", pusher_id, None)]
+    # Pe = 0 reference run: its beta / pp_frac do not matter, it is only for comparison
+    runs.append(("passive", items[2 * n_betas], None))
 paired = any(nums is not None for *_, nums in runs)
+# several beta pairs: per-type legends also name the other species' beta, to tell the pairs apart
+partner = len({nums[:2] for *_, nums in runs if nums is not None}) > 1
 colors = run_colors(len(runs))
 
 if not runs:
@@ -281,14 +303,24 @@ format_time = time.strftime("%Y_%m_%d_%H:%M:%S", time.localtime())
 outfile = GRAPH_DIR / f"{format_time}_fft.pdf"
 
 plt.style.use(["science", "no-latex"])
+plt.rcParams["axes.grid"] = True          # grid on every axis (the science style turns it off)
+plt.rcParams["axes.grid.which"] = "both"  # minor lines too: a log axis spanning ~1 decade has almost no major ticks
+
+
+def style_grid(f):
+    """Lighter minor grid lines than major ones, on every axis of figure f."""
+    for ax in f.axes:
+        ax.minorticks_on()
+        ax.grid(True, which="major", alpha=0.6, linewidth=0.6)
+        ax.grid(True, which="minor", alpha=0.25, linewidth=0.4)
 do_msd_oc = args.msd or args.oc
-main = MsdOcFig("", args.msd, args.oc) if do_msd_oc else None
+F_NOTE = " (f = fraction of type 1)" if paired else ""
+main = MsdOcFig(F_NOTE, args.msd, args.oc) if do_msd_oc else None
 fig = main.fig if main is not None else None
 # per-species pages, only for two-species runs
 species = {}
 if paired and do_msd_oc:
-    species = {1: MsdOcFig(r" — type 1 ($\beta_1$)", args.msd, args.oc),
-               2: MsdOcFig(r" — type 2 ($\beta_2$)", args.msd, args.oc)}
+    species = {t: MsdOcFig(rf" — type {t} ($\beta_{t}$){F_NOTE}", args.msd, args.oc) for t in (1, 2)}
 
 GRAPH_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -303,45 +335,47 @@ for i, (label, run_id, nums) in enumerate(runs if do_traj else []):
     filename = str(SIM_DIR / "movies" / f"movie_{run_id}.lammpstrj")
     color = colors[i]
     try:
-        notify(f"Analysing {label}")
+        lab, txt = run_text(label, nums), run_text(label, nums, tex=False)
+        notify(f"Analysing {txt}")
         t0 = time.time()
         tau, pos, u, box, types = load(filename)
         notify(f"  read {len(tau)} frames in {time.time() - t0:.1f} s")
 
         if main is not None:
-            main.plot(label, color, tau, pos, u, filename)
+            main.plot(lab, color, tau, pos, u, filename, text=txt)
 
         if args.rdf:
             if pos.shape[1] < 2:
-                notify(f"{label}: only {pos.shape[1]} particle, skipping g(r)")
+                notify(f"{txt}: only {pos.shape[1]} particle, skipping g(r)")
             else:
-                try_rdf(rdf_rows, label, color, "g(r)", pos, box, dr=args.rdf_dr)
+                try_rdf(rdf_rows, lab, txt, color, "g(r)", pos, box, dr=args.rdf_dr)
 
         if nums is not None:
             masks = {t: types == t for t in (1, 2)}
             for t, mask in masks.items():
                 n_t = int(mask.sum())
-                tlabel = f"{label} [type {t}]"
+                tlab = run_text(label, nums, t, partner=partner)
+                tlabel = run_text(label, nums, t, tex=False, partner=partner)
                 if n_t == 0:
-                    notify(f"{tlabel}: no swimmers, skipping")
+                    notify(f"{tlabel} [type {t}]: no swimmers, skipping")
                     continue
-                notify(f"Analysing {tlabel} ({n_t} swimmers)")
+                notify(f"Analysing {tlabel} [type {t}] ({n_t} swimmers)")
                 if t in species:
-                    D = species[t].plot(label, color, tau, pos[:, mask],
-                                        None if u is None else u[:, mask], filename)
+                    D = species[t].plot(tlab, color, tau, pos[:, mask],
+                                        None if u is None else u[:, mask], filename, text=tlabel)
                     if D is not None:
                         d_rows.append((*nums, t, D))
                 if args.rdf:
                     if n_t < 2:
                         notify(f"{tlabel}: only {n_t} swimmer, skipping g{t}{t}(r)")
                     else:
-                        try_rdf(rdf_type_rows[t], label, color, f"g{t}{t}(r)",
+                        try_rdf(rdf_type_rows[t], tlab, tlabel, color, f"g{t}{t}(r)",
                                 pos[:, mask], box, dr=args.rdf_dr)
             if args.rdf and masks[1].any() and masks[2].any():
-                try_rdf(rdf_cross_rows, label, color, "g12(r)",
+                try_rdf(rdf_cross_rows, lab, txt, color, "g12(r)",
                         pos[:, masks[1]], box, dr=args.rdf_dr, pos_b=pos[:, masks[2]])
 
-        notify(f"Analysed {label}")
+        notify(f"Analysed {txt}")
         if fig is not None:
             fig.savefig(outfile, bbox_inches="tight")
     except Exception:
@@ -357,13 +391,13 @@ rdf_fig = None
 rdf_type_figs = {1: None, 2: None}
 cross_fig = None
 if args.rdf:
-    rdf_fig = rdf_page("Radial distribution function", rdf_rows)
+    rdf_fig = rdf_page(f"Radial distribution function{F_NOTE}", rdf_rows)
     if rdf_fig is None:
         notify("No g(r) computed for any run; no g(r) page.")
     if paired:
-        rdf_type_figs = {t: rdf_page(rf"Radial distribution function — type {t} ($\beta_{t}$)",
+        rdf_type_figs = {t: rdf_page(rf"Radial distribution function — type {t} ($\beta_{t}$){F_NOTE}",
                                      rdf_type_rows[t], ylabel=f"$g_{{{t}{t}}}(r)$") for t in (1, 2)}
-        cross_fig = rdf_page("Radial distribution function — type 1 to type 2",
+        cross_fig = rdf_page(f"Radial distribution function — type 1 to type 2{F_NOTE}",
                              rdf_cross_rows, ylabel="$g_{12}(r)$")
 
 # * ========== DIFFUSION COEFFICIENT vs PP_FRAC ================
@@ -381,16 +415,16 @@ if d_rows:
             fs, Ds = zip(*pts)
             beta_t = b1 if t == 1 else b2
             dax.plot(fs, Ds, ls=style, marker=marker, color=pc,
-                     label=rf"$\beta_{t}$={beta_t:g} (type {t})" + (f", pair ({b1:g},{b2:g})" if len(pairs) > 1 else ""))
+                     label=f"type {t}: " + run_text("", (b1, b2, None), t, partner=len(pairs) > 1))
     dax.set_xlabel("pp_frac (fraction of type 1)"); dax.set_ylabel("D")
-    dax.grid(True); dax.minorticks_on(); dax.legend(loc="best")
+    dax.minorticks_on(); dax.legend(loc="best")
 elif paired and args.msd:
     notify("No diffusion coefficient for any species; no D page.")
 
 # * ========== FLOW FIELDS ================
 flow_fig = None
 if args.flow:
-    flow_runs = [(label, run_id, flow_file(SIM_DIR, run_id)) for label, run_id, _ in runs]
+    flow_runs = [(run_text(label, nums), run_id, flow_file(SIM_DIR, run_id)) for label, run_id, nums in runs]
     for label, run_id, f in flow_runs:
         if not has_flow(f):
             notify(f"{label}: no flow file ({f}), skipping its flow field")
@@ -404,7 +438,7 @@ if args.flow:
             try:
                 strm = flow_data(f, ax)
                 flow_fig.colorbar(strm.lines, ax=ax, label="|v|", fraction=0.046, pad=0.04)
-                ax.set_title(legend_label(label))
+                ax.set_title(label)
                 notify(f"Plotted flow field for {label}")
             except Exception:
                 err(f"Flow plot failed for {label}:\n{traceback.format_exc()}")
@@ -421,6 +455,8 @@ pages = [f for f in (fig, rdf_fig,
 if pages:
     with PdfPages(outfile) as pdf:
         for page in pages:
+            if page is not flow_fig:
+                style_grid(page)
             pdf.savefig(page, bbox_inches="tight")
     notify(f"saved {outfile} ({len(pages)} page{'s' if len(pages) > 1 else ''})")
 else:

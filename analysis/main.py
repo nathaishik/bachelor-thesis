@@ -4,7 +4,7 @@ Every run gives one curve per plot over all swimmers; with --pp_frac, plotting.p
 per species (type 1 = beta1, type 2 = beta2): MSD / OC, g(r), cross g12(r) and D vs pp_frac.
 
 Usage: python analysis/main.py --dir SIMDIR [--source md_mpc] [--betas B...] [--pp_frac F...]
-                          [--runids ID... | --files F...] [--passive PULLER_ID PUSHER_ID]
+                          [--runids ID... | --files F...] [--passive PASSIVE_ID]
                           [--pe PE] [--niter N] [--nskip N] [--seed S] [--compile] [--no-msd] [--no-oc] [--no-flow] [--no-rdf] [--rdf-dr DR]
 Without --pp_frac (single species, e.g. rigid_body): one run per beta (any count), and the
 binary is called as <source>.out PE BETA NITER NSKIP SEED.
@@ -57,8 +57,8 @@ filegroup = parser.add_mutually_exclusive_group()
 filegroup.add_argument("--runids", nargs="*", default=[], help="Provide RunIDs to compare.")
 filegroup.add_argument("--files", nargs="*", default=[],
                        help="Provide files to compare (must be named .../movie_<RUNID>.lammpstrj).")
-parser.add_argument("--passive", nargs=2, metavar=("PULLER_ID", "PUSHER_ID"), default=None,
-                    help="Also plot two existing passive runs (puller, then pusher).")
+parser.add_argument("--passive", metavar="PASSIVE_ID", default=None,
+                    help="Also plot an existing passive (Pe = 0) run, for comparison.")
 parser.add_argument("--pe", type=float, default=20, help="Peclet Number")
 parser.add_argument("--niter", type=int, default=100000, help="NITER")
 parser.add_argument("--nskip", type=int, default=0, help="NSKIP")
@@ -167,7 +167,7 @@ cmd += ["--flow" if args.flow else "--no-flow"]
 cmd += ["--rdf" if args.rdf else "--no-rdf", "--rdf-dr", f"{args.rdf_dr:g}", "--"]
 cmd += labels + run_id_list
 if args.passive:
-    cmd += list(args.passive) + ["passive"]
+    cmd += [args.passive, "passive"]
 
 notify(f"Analysis Started: {' '.join(cmd[1:])}")
 try:

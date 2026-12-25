@@ -97,8 +97,8 @@ for run_id, (b1, b2, f) in zip(run_id_list, sim_list):
 notify("Submitted simulations for all beta pairs and pp_frac values")
 
 if args.passive:
-    # Pe = 0: all swimmers are one species
-    submit(run_id_list[-1], 0, -1, -1, 1)
+    # Pe = 0 reference: one species, beta 1 (beta / pp_frac do not matter without activity)
+    submit(run_id_list[-1], 0, 1, 1, 1)
     notify("Submitted simulations for passive")
 
 AFTEROK = ":".join(job_id_list)
